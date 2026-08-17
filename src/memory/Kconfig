@@ -13,6 +13,21 @@ config MSIZE
   hex "Memory size"
   default 0x8000000
 
+config DTB_DRAM_SIZE
+  hex "DRAM size advertised in generated device tree"
+  default 0x100000000
+  help
+    DRAM size declared in the memory node of the build-time generated
+    device tree (build/nemu.dtb). Defaults to 4GiB (0x100000000).
+
+    This is intentionally smaller than CONFIG_MSIZE: RDSM (rustsbi
+    prototyper) Phase 1 builds the Machine Protection Table (MPT) per
+    4KiB page with no NAPOT support, so an 8TB CONFIG_MSIZE would loop
+    over 2^31 pages and exhaust the 256KiB MPT page pool, causing a boot
+    loop. Once rustsbi implements MPT NAPOT, this value can be raised.
+
+    The value must not exceed CONFIG_MSIZE.
+
 config PADDRBITS
   int "The number of paddr bits"
   default 36

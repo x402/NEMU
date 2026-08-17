@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: Mulan-PSL-2.0
+/*
+ * NEMU device tree source template (RISC-V).
+ *
+ * This file is preprocessed by the C preprocessor (pulling in
+ * generated/autoconf.h so that CONFIG_* macros expand to their current
+ * Kconfig values) and then compiled by dtc into build/nemu.dtb.
+ *
+ * The resulting DTB is consumed by RDSM (rustsbi prototyper) via:
+ *   cargo prototyper --fdt $NEMU_HOME/build/nemu.dtb --payload ...
+ * prototyper embeds the DTB at build time and ignores the a1 register at
+ * run time, so NEMU only needs to produce the DTB here; no run-time code
+ * is involved.
+ *
+ * IMPORTANT TODO / known limitation:
+ *   The "riscv,isa-extensions" property below is a STATIC placeholder list
+ *   and is NOT auto-generated from Kconfig extension switches. It must be
+ *   kept in sync manually with CONFIG_RVH / CONFIG_RV_SMMTT / CONFIG_RV_SSTC
+ *   / CONFIG_RV_AIA / ... until auto-generation is implemented.
+ */
+
+#include <generated/autoconf.h>
+
+/*
+ * Fallback for builds with DETERMINISTIC disabled, in which case
+ * CONFIG_CYCLES_PER_MTIME_TICK is not defined. Keep the default consistent
+ * with the Kconfig default of CYCLES_PER_MTIME_TICK.
+ */
+#ifndef CONFIG_CYCLES_PER_MTIME_TICK
+#define CONFIG_CYCLES_PER_MTIME_TICK 128
+#endif
+
+/*
+ * Split a 64-bit value into high/low 32-bit cells for nodes whose parent
+ * uses #address-cells = <2> / #size-cells = <2>. dtc evaluates these
+ * bitwise/arithmetic expressions at compile time.
+ */
+#define HI32(x) ((x) >> 32)
+#define LO32(x) ((x) & 0xffffffff)
+
+/dts-v1/;
+
+/ {
+	model = "NEMU (riscv64)";
+	#address-cells = <2>;
+	#size-cells = <2>;
+
+	aliases {
+#ifdef CONFIG_HAS_UART16550
+		serial0 = &uart16550;
+#endif
+	};
+
+	chosen {
+#ifdef CONFIG_HAS_UART16550
+		/* Points prototyper's console at the uart16550 node. */
+		stdout-path = "serial0";
+#endif
+	};
+
+	memory@CONFIG_MBASE {
+		device_type = "memory";
+		reg = <HI32(CONFIG_MBASE) LO32(CONFIG_MBASE)
+		       HI32(CONFIG_DTB_DRAM_SIZE) LO32(CONFIG_DTB_DRAM_SIZE)>;
+	};
+
+	cpus {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		cpu@0 {
+			device_type = "cpu";
+			reg = <0>;
+			compatible = "riscv";
+			mmu-type = "riscv,sv48";
+			/*
+			 * timebase-frequency assumes a 1 GHz instruction
+			 * frequency (NEMU CPI = 1) divided by
+			 * CONFIG_CYCLES_PER_MTIME_TICK. If the instruction
+			 * frequency model changes, update this assumption.
+			 */
+			timebase-frequency = <(1000000000 / CONFIG_CYCLES_PER_MTIME_TICK)>;
+			riscv,isa = "rv64imafdc";
+			/*
+			 * TODO: static placeholder, not derived from Kconfig.
+			 * Keep in sync with CONFIG_RVH, CONFIG_RV_SMMTT,
+			 * CONFIG_RV_SSTC, CONFIG_RV_AIA, etc.
+			 */
+			riscv,isa-extensions = "h", "sstc", "smaia", "smsdid",
+			                       "smmpt", "smsdia", "smepmp";
+
+			intc: interrupt-controller {
+				compatible = "riscv,cpu-intc";
+				#interrupt-cells = <1>;
+				interrupt-controller;
+			};
+		};
+	};
+
+	soc {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		compatible = "simple-bus";
+		ranges;
+
+		clint@CONFIG_CLINT_MMIO {
+			compatible = "sifive,clint0.0.0", "riscv,clint0";
+			reg = <0x0 CONFIG_CLINT_MMIO 0x0 0x10000>;
+			interrupts-extended = <&intc 3 &intc 7>;
+		};
+
+#ifdef CONFIG_HAS_PLIC
+		plic@CONFIG_PLIC_ADDRESS {
+			compatible = "riscv,plic0";
+			reg = <0x0 CONFIG_PLIC_ADDRESS 0x0 0x4000000>;
+			interrupts-extended = <&intc 11>;
+			riscv,ndev = <52>;
+		};
+#endif
+
+#ifdef CONFIG_HAS_UART16550
+		uart16550: uart16550@CONFIG_UART16550_MMIO {
+			compatible = "ns16550a";
+			reg = <0x0 CONFIG_UART16550_MMIO 0x0 0x20>;
+			clock-frequency = <50000000>;
+		};
+#endif
+
+#ifdef CONFIG_HAS_UARTLITE
+		uartlite@CONFIG_UARTLITE_MMIO {
+			compatible = "xlnx,xps-uartlite-1.00.a";
+			reg = <0x0 CONFIG_UARTLITE_MMIO 0x0 0xd>;
+		};
+#endif
+	};
+};

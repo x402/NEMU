@@ -144,8 +144,22 @@ checkpoints-->run
 Because different distributions have different package management tools, the installation commands are different.
 For Ubuntu, users can install the dependencies with the following command:
 ```bash
-apt install build-essential man gcc gdb git libreadline-dev libsdl2-dev zstd libzstd-dev
+apt install build-essential man gcc gdb git libreadline-dev libsdl2-dev zstd libzstd-dev device-tree-compiler
 ```
+
+### Device tree (DTB) generation
+
+For RISC-V system-mode builds, NEMU automatically generates a device tree blob at `build/nemu.dtb` from `scripts/dts/nemu.dts.S`. The template is preprocessed with the C preprocessor against `include/generated/autoconf.h`, so the memory map and CLINT/PLIC/UART base addresses track the current Kconfig configuration. Generation requires `dtc` (the `device-tree-compiler` package on Ubuntu); the build fails with a clear message if `dtc` is missing. You can also build just the DTB with `make dtb`.
+
+The DTB is meant to be embedded at build time by RDSM (rustsbi prototyper) via its `fdt` cargo feature, e.g.:
+
+```bash
+cargo prototyper --fdt $NEMU_HOME/build/nemu.dtb --payload <workload.bin>
+```
+
+When consumed this way, prototyper ignores the `a1` device-tree pointer at run time, so NEMU only needs to produce the DTB; no run-time device-tree code is involved.
+
+> Note: the `riscv,isa-extensions` property in the generated DTB is currently a static placeholder list and is **not** auto-derived from Kconfig extension switches (`CONFIG_RVH`, `CONFIG_RV_SMMTT`, `CONFIG_RV_SSTC`, ...). It must be kept in sync manually until auto-generation is implemented. The DRAM size advertised in the DTB is controlled by `CONFIG_DTB_DRAM_SIZE` (default 4GiB), which is intentionally smaller than `CONFIG_MSIZE` to fit RDSM Phase 1's non-NAPOT MPT constraints.
 
 ### Use NEMU as reference design
 

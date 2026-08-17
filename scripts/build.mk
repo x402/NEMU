@@ -74,11 +74,37 @@ $(OBJ_DIR)/%.opp: %.cpp
 
 .PHONY: app clean
 
-app: $(BINARY)
+app: $(BINARY) $(DTB)
 
 $(BINARY): $(OBJS) $(LIBS)
 	@echo + $(LD) $@
 	@$(LD) -o $@ $(OBJS) $(LDFLAGS) $(LIBS)
+
+# Device tree blob (DTB) generation (RISC-V only).
+# Preprocesses scripts/dts/nemu.dts.S against generated/autoconf.h, then
+# compiles the result to build/nemu.dtb with dtc. The DTB is consumed by
+# RDSM (rustsbi prototyper) via `cargo prototyper --fdt build/nemu.dtb`.
+ifdef CONFIG_ISA_riscv64
+DTS_SRC := $(NEMU_HOME)/scripts/dts/nemu.dts.S
+DTB     := $(BUILD_DIR)/nemu.dtb
+DTC     := $(shell which dtc 2>/dev/null)
+
+$(DTB): $(DTS_SRC) $(NEMU_HOME)/include/config/auto.conf
+	@if [ -z "$(DTC)" ]; then \
+		echo "Error: 'dtc' (device tree compiler) is required to build $@ but was not found." >&2; \
+		echo "       Install it, e.g.: apt install device-tree-compiler" >&2; \
+		exit 1; \
+	fi
+	@echo + DTC $@
+	@mkdir -p $(dir $@)
+	@$(CC) -E -P -x assembler-with-cpp -nostdinc -I$(NEMU_HOME)/include -o $@.dts.pre $<
+	@$(DTC) -O dtb -o $@ $@.dts.pre
+	@rm -f $@.dts.pre
+
+.PHONY: dtb
+dtb: $(DTB)
+
+endif # CONFIG_ISA_riscv64
 
 staticlib: $(BUILD_DIR)/lib$(NAME).a
 
