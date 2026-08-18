@@ -69,14 +69,16 @@ void trap_handler(void) {
     int prev_mode = (mstatus >> 11) & 0x3;
 
     if (prev_mode == 0x1) {
-        if ((mcause & MCAUSE_CODE_MASK) == 9) {
+        uint64_t code = mcause & MCAUSE_CODE_MASK;
+        if (code == EX_ECALL_S || code == EX_ECALL_VS) {
             got_trap = 0;
         } else {
             got_trap = 1;
-            got_mcause = mcause & MCAUSE_CODE_MASK;
+            got_mcause = code;
         }
         write_csr(0x341, s_mode_return_pc);
         mstatus = (mstatus & ~MSTATUS_MPP_MASK) | (MSTATUS_MPP_M << 11);
+        mstatus &= ~MSTATUS_MPV;
         write_csr(0x300, mstatus);
     } else {
         got_trap = 1;
@@ -103,6 +105,37 @@ void run_in_s_mode(void (*fn)(void)) {
         "li t1, ~0x1800\n"
         "and t0, t0, t1\n"
         "li t1, 0x800\n"
+        "or t0, t0, t1\n"
+        "csrw mstatus, t0\n"
+        "csrw mepc, %0\n"
+        "mret\n"
+        "1:\n"
+        "la t0, s_mode_saved_ra\n"
+        "ld ra, 0(t0)\n"
+        "la t0, s_mode_saved_sp\n"
+        "ld sp, 0(t0)\n"
+        :
+        : "r"(fn)
+        : "t0", "t1", "memory"
+    );
+}
+
+void run_in_vs_mode(void (*fn)(void)) {
+    asm volatile (
+        "la t0, s_mode_return_pc\n"
+        "la t1, 1f\n"
+        "sd t1, 0(t0)\n"
+        "la t0, s_mode_saved_ra\n"
+        "sd ra, 0(t0)\n"
+        "la t0, s_mode_saved_sp\n"
+        "sd sp, 0(t0)\n"
+        "csrr t0, mstatus\n"
+        "li t1, ~0x1800\n"
+        "and t0, t0, t1\n"
+        "li t1, 0x800\n"
+        "or t0, t0, t1\n"
+        "li t1, 1\n"
+        "slli t1, t1, 39\n"
         "or t0, t0, t1\n"
         "csrw mstatus, t0\n"
         "csrw mepc, %0\n"
@@ -168,7 +201,9 @@ void run_test_case(const test_case_t *tc) {
         tc->setup();
     }
 
-    if (tc->run_mode == TEST_MODE_S) {
+    if (tc->run_mode == TEST_MODE_VS) {
+        run_in_vs_mode(tc->fn);
+    } else if (tc->run_mode == TEST_MODE_S) {
         run_in_s_mode(tc->fn);
     } else {
         tc->fn();

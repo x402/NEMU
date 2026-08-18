@@ -15,6 +15,7 @@ extern volatile uint64_t s_mode_return_pc;
 
 void trap_handler(void);
 void run_in_s_mode(void (*fn)(void));
+void run_in_vs_mode(void (*fn)(void));
 
 void report_pass(const char *name);
 void report_fail(const char *name, const char *reason);
@@ -42,13 +43,14 @@ extern volatile uint64_t mpt_leaf[];
 
 typedef enum {
     TEST_MODE_M = 0,
-    TEST_MODE_S = 1
+    TEST_MODE_S = 1,
+    TEST_MODE_VS = 2,
 } test_priv_mode_t;
 
 typedef struct {
     const char *name;             // E.g., "mpt_perm.01 bare mode allows access"
     void (*fn)(void);            // Test core function
-    test_priv_mode_t run_mode;   // Mode to run in (M/S)
+    test_priv_mode_t run_mode;   // Mode to run in (M/S/VS)
     int expected_trap;           // Expected mcause (0 or negative if none)
     void (*setup)(void);         // Setup hook (optional, can be NULL)
     void (*teardown)(void);      // Teardown hook (optional, can be NULL)

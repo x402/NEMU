@@ -14,10 +14,15 @@
 #define CSR_MIDELEG 0x303
 #define CSR_HIDELEG 0x603
 #define CSR_SIE     0x104
+#define CSR_HGATP   0x680
+#define CSR_HSTATUS 0x600
+#define CSR_VSATP   0x280
+#define CSR_VSSTATUS 0x200
 
 #define MSTATUS_SPP (1ULL << 8)
 #define MSTATUS_SPIE (1ULL << 5)
 #define MSTATUS_MIE  (1ULL << 3)
+#define MSTATUS_MPV  (1ULL << 39)
 
 #define MSTATUS_MPP_M  0x3
 #define MSTATUS_MPP_S  0x1
@@ -26,10 +31,12 @@
 #define MCAUSE_MASK     0x8000000000000000ULL
 #define MCAUSE_CODE_MASK 0x7FFFFFFFFFFFFFFFULL
 
-#define EX_II  2   // Illegal instruction
-#define EX_LAF 5   // Load access fault
-#define EX_SAF 7   // Store/AMO access fault
-#define EX_IAF 1   // Instruction access fault
+#define EX_II   2   // Illegal instruction
+#define EX_IAF  1   // Instruction access fault
+#define EX_LAF  5   // Load access fault
+#define EX_SAF  7   // Store/AMO access fault
+#define EX_ECALL_S  9   // S-mode ecall
+#define EX_ECALL_VS 10  // VS-mode ecall
 
 #define PGSIZE 4096
 #define PGSHIFT 12
@@ -67,6 +74,21 @@ static inline uint64_t msdcfg_seta(uint64_t val) { return (val >> 7) & 1; }
 #define XWR_RX    5
 #define XWR_WX    6
 #define XWR_RWX   7
+
+// HGATP mode encodings
+#define HGATP_MODE_BARE   0
+#define HGATP_MODE_Sv39x4 8
+#define HGATP_MODE_Sv48x4 9
+
+// PTE bits
+#define PTE_V (1ULL << 0)
+#define PTE_R (1ULL << 1)
+#define PTE_W (1ULL << 2)
+#define PTE_X (1ULL << 3)
+#define PTE_U (1ULL << 4)
+#define PTE_G (1ULL << 5)
+#define PTE_A (1ULL << 6)
+#define PTE_D (1ULL << 7)
 
 // Inline CSR read/write
 #define read_csr(csr) ({ uint64_t __v; asm volatile ("csrr %0, %1" : "=r"(__v) : "i"(csr)); __v; })

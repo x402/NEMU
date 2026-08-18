@@ -2,7 +2,7 @@ CROSS_COMPILE ?= riscv64-unknown-elf-
 CC = $(CROSS_COMPILE)gcc
 OBJCOPY = $(CROSS_COMPILE)objcopy
 
-CFLAGS = -march=rv64gc -mabi=lp64d -mcmodel=medany -nostdlib -ffreestanding -O2 -Wall \
+CFLAGS = -march=rv64gch -mabi=lp64d -mcmodel=medany -nostdlib -ffreestanding -O2 -Wall \
          -Icommon -fno-stack-protector -fno-asynchronous-unwind-tables
 LDFLAGS = -T common/link.ld
 
