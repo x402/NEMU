@@ -120,9 +120,11 @@
 
 #ifdef CONFIG_HAS_UART16550
 		uart16550: uart16550@CONFIG_UART16550_MMIO {
-			compatible = "ns16550a";
+			compatible = "snps,dw-apb-uart", "ns16550a";
 			reg = <0x0 CONFIG_UART16550_MMIO 0x0 0x20>;
 			clock-frequency = <50000000>;
+			reg-shift = <2>;
+			reg-io-width = <4>;
 		};
 #endif
 
