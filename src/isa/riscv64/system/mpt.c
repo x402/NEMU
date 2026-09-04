@@ -64,6 +64,10 @@ bool isa_mpt_check_permission(paddr_t pa, int len, int type, int mode, vaddr_t v
   int idx = cache_ppn % MPTC_SIZE;
   if (mpt_cache[idx].valid && mpt_cache[idx].ppn == cache_ppn && mpt_cache[idx].sdid == mmpt->sdid) {
     uint8_t xwr = mpt_cache[idx].xwr;
+    // Smmtt v0.49 Table 4.1: XWR=0b010 and XWR=0b110 are reserved encodings
+    if (xwr == 2 || xwr == 6) {
+      mpt_access_fault(type, vaddr);
+    }
     bool permitted = false;
     if (type == MEM_TYPE_READ || type == MEM_TYPE_IFETCH_READ || type == MEM_TYPE_WRITE_READ) {
       permitted = (xwr & 0x1);
@@ -169,6 +173,11 @@ bool isa_mpt_check_permission(paddr_t pa, int len, int type, int mode, vaddr_t v
           mpt_access_fault(type, vaddr);
         }
         xwr = BITS(mpte, 10, 8);
+      }
+
+      // Smmtt v0.49 Table 4.1: XWR=0b010 and XWR=0b110 are reserved encodings
+      if (xwr == 2 || xwr == 6) {
+        mpt_access_fault(type, vaddr);
       }
 
       bool permitted = false;

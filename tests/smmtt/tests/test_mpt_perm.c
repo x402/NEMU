@@ -219,14 +219,14 @@ ADD_TEST_CASE_HOOKS(s_mode_amo_fault, "mpt_perm.15 amo denied without write",
 
 /* ----- Reserved encoding: XWR_W = 2 (W-only, spec says Reserved) ----- */
 /*
- * XWR=2 (W-only) is Reserved per spec. NEMU checks individual R/W/X bits,
- * so W=1 allows stores. Test that loads are denied (R=0) but stores
- * succeed (W=1) — this matches NEMU's implementation behavior.
+ * XWR=2 (W-only) is Reserved per Smmtt v0.49 Table 4.1. Reserved
+ * encodings grant no permissions and must raise an access fault:
+ * loads fault (R=0) and stores fault (reserved encoding).
  */
 ADD_TEST_CASE_HOOKS(s_mode_load_fault, "mpt_perm.16 reserved XWR_W denies load",
     TEST_MODE_S, EX_LAF, mpt_perm_16_17_setup, mpt_teardown)
-ADD_TEST_CASE_HOOKS(s_mode_store_ok, "mpt_perm.17 reserved XWR_W allows store (impl)",
-    TEST_MODE_S, 0, mpt_perm_16_17_setup, mpt_teardown)
+ADD_TEST_CASE_HOOKS(s_mode_store_fault, "mpt_perm.17 reserved XWR_W denies store",
+    TEST_MODE_S, EX_SAF, mpt_perm_16_17_setup, mpt_teardown)
 
 /* ----- Execute-only: XWR_X = 4 ----- */
 ADD_TEST_CASE_HOOKS(s_mode_load_fault, "mpt_perm.18 execute-only denies load",
@@ -238,13 +238,13 @@ ADD_TEST_CASE_HOOKS(s_mode_execute_data, "mpt_perm.20 execute-only allows fetch"
 
 /* ----- Reserved encoding: XWR_WX = 6 (WX without R, spec says Reserved) ----- */
 /*
- * XWR=6 (WX without R) is Reserved per spec. NEMU checks individual R/W/X bits,
- * so W=1 allows stores and X=1 allows fetches, but R=0 denies loads.
- * Test that loads are denied (R=0) but stores succeed (W=1) — matches NEMU behavior.
+ * XWR=6 (WX without R) is Reserved per Smmtt v0.49 Table 4.1. Reserved
+ * encodings grant no permissions and must raise an access fault:
+ * loads fault (R=0) and stores fault (reserved encoding).
  */
 ADD_TEST_CASE_HOOKS(s_mode_load_fault, "mpt_perm.21 reserved WX denies load",
     TEST_MODE_S, EX_LAF, mpt_perm_21_22_setup, mpt_teardown)
-ADD_TEST_CASE_HOOKS(s_mode_store_ok, "mpt_perm.22 reserved WX allows store (impl)",
-    TEST_MODE_S, 0, mpt_perm_21_22_setup, mpt_teardown)
+ADD_TEST_CASE_HOOKS(s_mode_store_fault, "mpt_perm.22 reserved WX denies store",
+    TEST_MODE_S, EX_SAF, mpt_perm_21_22_setup, mpt_teardown)
 
 END_TEST_MODULE(mpt_perm, "Table permissions & walks")
