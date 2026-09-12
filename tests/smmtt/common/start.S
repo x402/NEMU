@@ -20,6 +20,19 @@ clear_bss:
     j clear_bss
 clear_bss_done:
 
+    /*
+     * Configure one permissive TOR PMP entry covering [0, 0x88000000):
+     * RAM (code/data/MPT tables) and the UART MMIO window. NEMU resets its
+     * PMP CSRs to deny-all for S/VS-mode (real-hardware semantics), so a
+     * bare-metal test binary that drops into S/VS-mode must program PMP
+     * itself or every S/VS access faults with an access exception.
+     * L=0 keeps the entry non-locked so M-mode keeps full access.
+     */
+    li t0, 0x0f          # pmpcfg0: R|W|X, A=TOR
+    csrw pmpcfg0, t0
+    li t0, 0x22000000    # pmpaddr0: TOR top = 0x88000000
+    csrw pmpaddr0, t0
+
     call test_main
     li a0, 0
     .word 0x0000006b

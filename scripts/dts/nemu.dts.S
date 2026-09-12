@@ -110,6 +110,45 @@
 				interrupt-controller;
 			};
 		};
+
+		/*
+		 * Second hart declaration (phase-5.6 Track 3a): the DTB now
+		 * advertises two harts so the firmware boot flow can be exercised
+		 * against a multi-hart topology. NEMU's execution model is still
+		 * single-hart: hart@1 is described but never scheduled, so this
+		 * only validates that boot flow is unchanged under a multi-hart
+		 * DTB. Running hart 1 requires the NEMU multi-hart execution
+		 * model (Track 3b, separately scoped).
+		 */
+		cpu@1 {
+			device_type = "cpu";
+			reg = <1>;
+			compatible = "riscv";
+			mmu-type = "riscv,sv48";
+			timebase-frequency = <(1000000000 / CONFIG_CYCLES_PER_MTIME_TICK)>;
+			riscv,isa = "rv64imafdc";
+			riscv,isa-extensions =
+#ifdef CONFIG_RVH
+				"h",
+#endif
+#ifdef CONFIG_RV_SSTC
+				"sstc",
+#endif
+				"smaia",
+#ifdef CONFIG_RV_SMMTT
+				"smsdid", "smmpt",
+#endif
+#ifdef CONFIG_RV_SMSDIA
+				"smsdia",
+#endif
+				"smepmp";
+
+			intc1: interrupt-controller {
+				compatible = "riscv,cpu-intc";
+				#interrupt-cells = <1>;
+				interrupt-controller;
+			};
+		};
 	};
 
 	soc {
@@ -121,7 +160,7 @@
 		clint@CONFIG_CLINT_MMIO {
 			compatible = "sifive,clint0.0.0", "riscv,clint0";
 			reg = <0x0 CONFIG_CLINT_MMIO 0x0 0x10000>;
-			interrupts-extended = <&intc 3 &intc 7>;
+			interrupts-extended = <&intc 3 &intc 7 &intc1 3 &intc1 7>;
 		};
 
 #ifdef CONFIG_HAS_PLIC
