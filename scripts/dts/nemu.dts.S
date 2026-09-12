@@ -82,12 +82,27 @@
 			timebase-frequency = <(1000000000 / CONFIG_CYCLES_PER_MTIME_TICK)>;
 			riscv,isa = "rv64imafdc";
 			/*
-			 * TODO: static placeholder, not derived from Kconfig.
-			 * Keep in sync with CONFIG_RVH, CONFIG_RV_SMMTT,
-			 * CONFIG_RV_SSTC, CONFIG_RV_AIA, etc.
+			 * Advertised extensions follow the Kconfig gates where a
+			 * symbol exists (CONFIG_RVH / CONFIG_RV_SSTC /
+			 * CONFIG_RV_SMMTT / CONFIG_RV_SMSDIA), so a build without
+			 * the extension stops advertising it. "smaia" and "smepmp"
+			 * have no matching Kconfig option and remain static.
 			 */
-			riscv,isa-extensions = "h", "sstc", "smaia", "smsdid",
-			                       "smmpt", "smsdia", "smepmp";
+			riscv,isa-extensions =
+#ifdef CONFIG_RVH
+				"h",
+#endif
+#ifdef CONFIG_RV_SSTC
+				"sstc",
+#endif
+				"smaia",
+#ifdef CONFIG_RV_SMMTT
+				"smsdid", "smmpt",
+#endif
+#ifdef CONFIG_RV_SMSDIA
+				"smsdia",
+#endif
+				"smepmp";
 
 			intc: interrupt-controller {
 				compatible = "riscv,cpu-intc";
