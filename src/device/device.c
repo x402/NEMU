@@ -27,6 +27,7 @@ void init_uart16550();
 void init_uartlite();
 void init_uart_snps();
 void init_plic();
+void init_imsic();
 void init_timer();
 void init_alarm();
 void init_vga();
@@ -92,6 +93,7 @@ void init_device() {
   IFDEF(CONFIG_HAS_UARTLITE, init_uartlite());
   IFDEF(CONFIG_HAS_UART_SNPS, init_uart_snps());
   IFDEF(CONFIG_HAS_PLIC, init_plic());
+  IFDEF(CONFIG_RV_IMSIC, init_imsic());
   IFDEF(CONFIG_HAS_TIMER, init_timer());
   IFDEF(CONFIG_HAS_VGA, init_vga());
   IFDEF(CONFIG_HAS_KEYBOARD, init_i8042());

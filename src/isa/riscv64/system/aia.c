@@ -183,4 +183,86 @@ bool no_vstopi() {
   return vstopi->iid == 0;
 }
 
+/* ---------------- Minimal machine IMSIC file model (phase-6 spike) ----------------
+ * Standalone counterpart of the difftest mirror above: the device at
+ * CONFIG_IMSIC_ADDRESS (src/device/imsic.c) feeds MSIs into
+ * imsic_msi(), and the indirect-CSR window + xtopei claim below operate
+ * on the same file state. Only the machine files are modeled; the
+ * supervisor-domain (Smsdia) file hierarchy is out of spike scope. */
+
+#define IMSIC_FILE_NUM 2
+#define IMSIC_MAX_IID 64
+
+static struct ImsicMachineFile *imsic_cur_file() {
+  return &cpu.imsic_machine_file[0];
+}
+
+/* Pending & enabled identities that contribute to signaling: eithreshold P
+ * excludes identities P and higher (AIA v1.0, eithreshold register). */
+static uint64_t imsic_signal_candidates(struct ImsicMachineFile *f) {
+  uint64_t pend = f->eip & f->eie;
+  if (f->eithreshold != 0 && f->eithreshold < IMSIC_MAX_IID) {
+    pend &= (1ULL << f->eithreshold) - 1;
+  }
+  return pend;
+}
+
+static void imsic_update_meip() {
+  bool meip = (imsic_cur_file()->eidelivery == 1) &&
+              imsic_signal_candidates(imsic_cur_file()) != 0;
+  cpu.non_reg_interrupt_pending.from_aia_meip = meip;
+  cpu.external_interrupt_select = meip;
+}
+
+void imsic_msi(int file_index, word_t iid) {
+  if (file_index < 0 || file_index >= IMSIC_FILE_NUM) return;
+  if (iid == 0 || iid >= IMSIC_MAX_IID) return;
+  // An accepted MSI always sets the pending bit; eidelivery/eithreshold
+  // only gate whether the file signals the attached hart.
+  cpu.imsic_machine_file[file_index].eip |= 1UL << iid;
+  if (file_index == 0) imsic_update_meip();
+}
+
+word_t imsic_indirect_read(word_t iselect) {
+  struct ImsicMachineFile *f = imsic_cur_file();
+  switch (iselect) {
+    case 0x70: return f->eidelivery;
+    case 0x72: return f->eithreshold;
+    case 0x80: return f->eip; // eip0: identities 63:0
+    case 0xC0: return f->eie; // eie0: identities 63:0
+    default: return 0;
+  }
+}
+
+void imsic_indirect_write(word_t iselect, word_t src) {
+  struct ImsicMachineFile *f = imsic_cur_file();
+  switch (iselect) {
+    case 0x70: // eidelivery: 0, 1, 0x40000000 are the legal values
+      if (src == 0 || src == 1 || src == 0x40000000) f->eidelivery = src;
+      break;
+    case 0x72: // eithreshold: 0 = no threshold
+      f->eithreshold = src;
+      break;
+    case 0x80: // eip is read-only; MSIs are the only pending-bit setter
+      break;
+    case 0xC0:
+      f->eie = src;
+      imsic_update_meip();
+      break;
+    default: break;
+  }
+  imsic_update_meip();
+}
+
+word_t imsic_mtopei_claim() {
+  struct ImsicMachineFile *f = imsic_cur_file();
+  uint64_t pend = imsic_signal_candidates(f);
+  if (pend == 0) return 0;
+  // Within one file, identity priority is by identity number (lower wins)
+  word_t iid = __builtin_ctzll(pend);
+  f->eip &= ~(1UL << iid);
+  imsic_update_meip();
+  return ((iid & 0x7FF) << 16) | 1; // iid field [26:16], iprio = 1
+}
+
 #endif

@@ -12,6 +12,9 @@ int failed_tests = 0;
 
 volatile int got_trap = 0;
 volatile int got_mcause = 0;
+/* Optional per-test hook invoked at trap entry (e.g. to claim xtopei
+ * from an interrupt handler before mret re-enables MIE). NULL = no-op. */
+void (*test_trap_hook)(uint64_t mcause) = 0;
 volatile uint64_t s_mode_return_pc = 0;
 
 void putc(char c) { SERIAL_PORT = c; }
@@ -64,6 +67,7 @@ void print_summary(void) {
 
 void trap_handler(void) {
     uint64_t mcause = read_csr(0x342);
+    if (test_trap_hook) test_trap_hook(mcause & MCAUSE_CODE_MASK);
     uint64_t mepc = read_csr(0x341);
     uint64_t mstatus = read_csr(0x300);
     int prev_mode = (mstatus >> 11) & 0x3;

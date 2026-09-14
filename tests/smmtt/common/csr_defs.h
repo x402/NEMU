@@ -12,6 +12,10 @@
 #define CSR_MIP     0x344
 #define CSR_MIE     0x304
 #define CSR_MIDELEG 0x303
+#define CSR_MISELECT 0x350
+#define CSR_MIREG    0x351
+#define CSR_MTOPEI   0x35C
+#define CSR_MTOPI    0xFB0
 #define CSR_HIDELEG 0x603
 #define CSR_SIE     0x104
 #define CSR_HGATP   0x680

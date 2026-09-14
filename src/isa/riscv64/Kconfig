@@ -185,6 +185,11 @@ config GEILEN
   depends on RV_IMSIC
   default 0
 
+config IMSIC_ADDRESS
+  hex "Base address of the IMSIC machine interrupt-file array"
+  depends on RV_IMSIC
+  default 0x30000000
+
 config RV_SSTC
   bool "RISC-V Sstc Extension for Supervisor-mode Timer Interrupts"
   default n

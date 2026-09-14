@@ -11,6 +11,7 @@ extern int failed_tests;
 
 extern volatile int got_trap;
 extern volatile int got_mcause;
+extern void (*test_trap_hook)(uint64_t mcause);
 extern volatile uint64_t s_mode_return_pc;
 
 void trap_handler(void);

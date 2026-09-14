@@ -172,6 +172,26 @@
 		};
 #endif
 
+#ifdef CONFIG_RV_IMSIC
+		/*
+		 * IMSIC machine-level interrupt-file array (phase-6 AIA spike).
+		 * One 4 KiB machine file per advertised hart: with
+		 * riscv,guest-index-bits = 0 the machine file of the hart whose
+		 * "<&intc 11>" entry appears Nth in interrupts-extended lives at
+		 * CONFIG_IMSIC_ADDRESS + N * 0x1000. The MSI write port
+		 * (seteipnum_le) is decoded at offset 0x40 of each file per
+		 * AIA v1.0 section 3.4.
+		 */
+		imsic@CONFIG_IMSIC_ADDRESS {
+			compatible = "riscv,imsics";
+			reg = <0x0 CONFIG_IMSIC_ADDRESS 0x0 0x2000>;
+			interrupt-controller;
+			#interrupt-cells = <2>;
+			interrupts-extended = <&intc 11 &intc1 11>;
+			riscv,num-ids = <64>;
+		};
+#endif
+
 #ifdef CONFIG_HAS_UART16550
 		uart16550: uart16550@CONFIG_UART16550_MMIO {
 			compatible = "snps,dw-apb-uart", "ns16550a";

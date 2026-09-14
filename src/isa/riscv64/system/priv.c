@@ -1832,14 +1832,14 @@ static word_t csr_read(uint32_t csrid) {
     case CSR_MVIP: return get_mvip();
 #ifdef CONFIG_RV_IMSIC
     case CSR_MTOPI: return cpu.old_mtopi;
-    case CSR_MTOPEI: return cpu.old_mtopei;
+    case CSR_MTOPEI: return imsic_mtopei_claim();
     case CSR_MIREG:
     {
       bool miselect_is_major_ip = iselect_is_major_ip(miselect->val);
       if (miselect_is_major_ip) {
         return cpu.MIprios_rdata->iprios[(miselect->val - ISELECT_2F_MASK - 1) >> 1].val;
       }
-      return 0;
+      return imsic_indirect_read(miselect->val);
     }
 #endif
 #endif // CONFIG_RV_AIA
@@ -2676,6 +2676,8 @@ static void csr_write(uint32_t csrid, word_t src) {
       if (iselect_is_major_ip(miselect->val)) {
         cpu.MIprios->iprios[(miselect->val - ISELECT_2F_MASK - 1) >> 1].val = src;
         update_miprios();
+      } else {
+        imsic_indirect_write(miselect->val, src);
       }
       break;
     }

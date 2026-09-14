@@ -72,6 +72,11 @@ vaddr_t raise_intr(word_t NO, vaddr_t epc);
 #define INTR_EMPTY ((word_t)-1)
 word_t isa_query_intr();
 
+// IMSIC machine interrupt-file model (implemented per-ISA, phase-6 spike)
+#ifdef CONFIG_RV_IMSIC
+void imsic_msi(int file_index, word_t iid);
+#endif
+
 // difftest
   // for dut
 bool isa_difftest_checkregs(CPU_state *ref_r, vaddr_t pc);

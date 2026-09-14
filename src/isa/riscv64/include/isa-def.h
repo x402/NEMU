@@ -62,6 +62,20 @@ struct FromAIA {
   uint64_t hgeip;
 };
 
+#ifdef CONFIG_RV_IMSIC
+/* Minimal machine-level IMSIC interrupt file (phase-6 AIA spike).
+ * Single 64-bit eip/eie register per file, covering interrupt identities
+ * 0..63, matching the DTB riscv,num-ids = <64>. Supervisor/guest files and
+ * multi-register identities are not modeled yet. */
+struct ImsicMachineFile {
+  uint64_t eidelivery;
+  uint64_t eithreshold;
+  uint64_t eip;
+  uint64_t eie;
+};
+#endif
+
+
 struct DebugInfo {
   uint64_t current_pc;
 };
@@ -201,6 +215,10 @@ typedef struct {
 #ifdef CONFIG_RV_IMSIC
   struct InterruptDelegate interrupt_delegate;
   struct FromAIA fromaia;
+  /* Machine interrupt files indexed by DTB file index (hart). NEMU's
+   * execution model is single hart, so only file 0 drives interrupt
+   * delivery; file 1 exists for the two-hart DTB topology. */
+  struct ImsicMachineFile imsic_machine_file[2];
   IpriosModule*  MIprios;
   IpriosModule*  MIprios_rdata;
   IpriosModule*  SIprios;

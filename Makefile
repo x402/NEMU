@@ -61,6 +61,7 @@ SRCS-$(CONFIG_HAS_UART16550) += src/device/uart16550.c
 SRCS-$(CONFIG_HAS_UARTLITE) += src/device/uartlite.c
 SRCS-$(CONFIG_HAS_UART_SNPS) += src/device/uart_snps.c
 SRCS-$(CONFIG_HAS_PLIC) += src/device/plic.c
+SRCS-$(CONFIG_RV_IMSIC) += src/device/imsic.c
 SRCS-$(CONFIG_HAS_TIMER) += src/device/timer.c
 SRCS-$(CONFIG_HAS_KEYBOARD) += src/device/keyboard.c
 SRCS-$(CONFIG_HAS_VGA) += src/device/vga.c

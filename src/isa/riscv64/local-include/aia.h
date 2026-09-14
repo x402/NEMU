@@ -45,5 +45,11 @@ bool no_mtopi();
 bool no_stopi();
 bool no_vstopi();
 
+// Minimal machine IMSIC file model (implemented in aia.c)
+void imsic_msi(int file_index, word_t iid);
+word_t imsic_indirect_read(word_t iselect);
+void imsic_indirect_write(word_t iselect, word_t src);
+word_t imsic_mtopei_claim();
+
 #endif // __AIA_H__
 #endif // CONFIG_RV_IMSIC
