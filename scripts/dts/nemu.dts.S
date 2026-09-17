@@ -64,6 +64,37 @@
 		       HI32(CONFIG_DTB_DRAM_SIZE) LO32(CONFIG_DTB_DRAM_SIZE)>;
 	};
 
+	/*
+	 * CoVE substrate reservations (phase-6.5 D1b): regions carved out of
+	 * RAM that the RDSM firmware manages outside the normal supervisor
+	 * memory model. The Runtime excludes reserved ranges from
+	 * SupervisorMemory, so S-mode physical-address plumbing via SBI (DBCN
+	 * buffers, etc.) can never stray into them.
+	 *
+	 * Deliberately NOT reserved: [0x80800000, 0x80900000) — the host image
+	 * region is the host-allocatable source area for COVH page conversion.
+	 *
+	 * Layout constants mirror cove-sw/xtask pack.rs (TSM_LOAD_PADDR /
+	 * HOST_LOAD_PADDR / MPT_PAGE_POOL_PADDR); keep them in sync.
+	 */
+#ifdef CONFIG_RV_SMMTT
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		cove-tsm@80400000 {
+			reg = <0x0 0x80400000 0x0 0x400000>;
+			no-map;
+		};
+
+		cove-mpt-pool@80900000 {
+			reg = <0x0 0x80900000 0x0 0x400000>;
+			no-map;
+		};
+	};
+#endif
+
 	cpus {
 		#address-cells = <1>;
 		#size-cells = <0>;
