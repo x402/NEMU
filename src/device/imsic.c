@@ -17,7 +17,7 @@
 #ifdef CONFIG_RV_IMSIC
 
 /*
- * Minimal IMSIC machine interrupt-file array (phase-6 AIA spike).
+ * Minimal IMSIC machine interrupt-file array.
  * Decodes only the MSI write port seteipnum_le at offset 0x000 of each
  * 4 KiB interrupt file (AIA v1.0 section 3.5; seteipnum_be at 0x004 is
  * not modeled) and forwards the written identity to the ISA-level file

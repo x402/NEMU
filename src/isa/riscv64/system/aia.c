@@ -183,7 +183,7 @@ bool no_vstopi() {
   return vstopi->iid == 0;
 }
 
-/* ---------------- Minimal machine IMSIC file model (phase-6 spike) ----------------
+/* ---------------- Minimal machine IMSIC file model ----------------
  * Standalone counterpart of the difftest mirror above: the device at
  * CONFIG_IMSIC_ADDRESS (src/device/imsic.c) feeds MSIs into
  * imsic_msi(), and the indirect-CSR window + xtopei claim below operate

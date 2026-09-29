@@ -63,7 +63,7 @@ struct FromAIA {
 };
 
 #ifdef CONFIG_RV_IMSIC
-/* Minimal machine-level IMSIC interrupt file (phase-6 AIA spike).
+/* Minimal machine-level IMSIC interrupt file.
  * Single 64-bit eip/eie register per file, covering interrupt identities
  * 0..63, matching the DTB riscv,num-ids = <64>. Supervisor/guest files and
  * multi-register identities are not modeled yet. */
