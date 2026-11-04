@@ -212,6 +212,11 @@
 		 * CONFIG_IMSIC_ADDRESS + N * 0x1000. The MSI write port
 		 * (seteipnum_le) is decoded at offset 0x40 of each file per
 		 * AIA v1.0 section 3.4.
+		 *
+		 * Each interrupt file is a 64-bit eip/eie pair: identity zero is
+		 * reserved, so 63 is the largest implemented identity. AIA v1.0
+		 * section 3.1 sizes every interrupt file at one less than a
+		 * multiple of 64 identities, which is what riscv,num-ids reports.
 		 */
 		imsic@CONFIG_IMSIC_ADDRESS {
 			compatible = "riscv,imsics";
@@ -219,7 +224,7 @@
 			interrupt-controller;
 			#interrupt-cells = <2>;
 			interrupts-extended = <&intc 11 &intc1 11>;
-			riscv,num-ids = <64>;
+			riscv,num-ids = <63>;
 		};
 #endif
 
