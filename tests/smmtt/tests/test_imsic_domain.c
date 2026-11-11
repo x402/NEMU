@@ -68,6 +68,28 @@ static void guest_file_setup(int sidn, uint64_t vgein, uint64_t eie) {
 }
 
 static void domain_teardown(void) {
+    /* Drain every modeled file so later cases start from silence: a
+     * pending identity is only claimable while enabled (topei reports
+     * pending AND enabled), so eie goes to all-ones first — delivery
+     * stays off, so the drain never signals the hart. */
+    for (int sidn = 0; sidn < 2; sidn++) {
+        write_csr(CSR_MSDCFG, sidn);
+        write_csr(CSR_SISELECT, ISELECT_EITHRESHOLD);
+        write_csr(CSR_SIREG, 0);
+        write_csr(CSR_SISELECT, ISELECT_EIE0);
+        write_csr(CSR_SIREG, ~0ULL);
+        for (int i = 0; i < 64; i++) {
+            if (read_csr(CSR_STOPEI) == 0) break;
+            write_csr(CSR_STOPEI, 0);
+        }
+        write_csr(CSR_HSTATUS, (read_csr(CSR_HSTATUS) & ~(0x3FULL << 12)) | (1ULL << 12));
+        write_csr(CSR_VSISELECT, ISELECT_EIE0);
+        write_csr(CSR_VSIREG, ~0ULL);
+        for (int i = 0; i < 64; i++) {
+            if (read_csr(CSR_VSTOPEI) == 0) break;
+            write_csr(CSR_VSTOPEI, 0);
+        }
+    }
     /* quiesce every modeled file so later modules start from silence */
     for (int sidn = 0; sidn < 2; sidn++) {
         s_file_setup(sidn, 0);
@@ -76,17 +98,6 @@ static void domain_teardown(void) {
         guest_file_setup(sidn, 1, 0);
         write_csr(CSR_VSISELECT, ISELECT_EIDELIVERY);
         write_csr(CSR_VSIREG, 0);
-    }
-    for (int sidn = 0; sidn < 2; sidn++) {
-        write_csr(CSR_MSDCFG, sidn);
-        for (int i = 0; i < 64; i++) {
-            if (read_csr(CSR_STOPEI) == 0) break;
-            write_csr(CSR_STOPEI, 0);
-        }
-        for (int i = 0; i < 64; i++) {
-            if (read_csr(CSR_VSTOPEI) == 0) break;
-            write_csr(CSR_VSTOPEI, 0);
-        }
     }
     write_csr(CSR_MSDCFG, 0);
     write_csr(CSR_HSTATUS, read_csr(CSR_HSTATUS) & ~(0x3FULL << 12));
@@ -356,6 +367,55 @@ static void domain_08_fn(void) {
 }
 
 /* ------------------------------------------------------------------ */
+/*  domain.10 tsm sanitize sequence drains guest-file pending          */
+/* ------------------------------------------------------------------ */
+
+static void domain_09_fn(void) {
+    /* Tenant state: guest file with eie = identity 1 only and delivery
+     * on, holding a pending identity 2 that nothing enables or claims —
+     * the state a destroyed TVM can leave behind. */
+    guest_file_setup(1, 1, 1ULL << 1);
+    *(volatile uint32_t *)(uint64_t)G_FILE(1, 0, 0) = 2;
+    write_csr(CSR_VSISELECT, ISELECT_EIP0);
+    ASSERT(read_csr(CSR_VSIREG) == (1ULL << 2)); /* MSI landed as pending bit 2 */
+    ASSERT(read_csr(CSR_HGEIP) == 0ULL); /* identity 2 is not enabled: no signal */
+    ASSERT((read_csr(CSR_MIP) & MIP_SGEIP) == 0);
+
+    /* TSM sanitize sequence (destroy unbind): clear eithreshold, enable
+     * every identity so pending bits become claimable, claim until topei
+     * reads 0, restore the reset state (eie = 0, eidelivery = 0). */
+    write_csr(CSR_VSISELECT, ISELECT_EITHRESHOLD);
+    write_csr(CSR_VSIREG, 0);
+    write_csr(CSR_VSISELECT, ISELECT_EIE0);
+    write_csr(CSR_VSIREG, ~0ULL);
+    for (int i = 0; i < 64; i++) {
+        if (read_csr(CSR_VSTOPEI) == 0) break;
+        write_csr(CSR_VSTOPEI, 0);
+    }
+    write_csr(CSR_VSISELECT, ISELECT_EIE0);
+    write_csr(CSR_VSIREG, 0);
+    write_csr(CSR_VSISELECT, ISELECT_EIDELIVERY);
+    write_csr(CSR_VSIREG, 0);
+
+    /* A later tenant reading the same file sees no trace of identity 2 */
+    write_csr(CSR_VSISELECT, ISELECT_EIP0);
+    ASSERT(read_csr(CSR_VSIREG) == 0); /* raw pending array is empty */
+    write_csr(CSR_VSISELECT, ISELECT_EIE0);
+    write_csr(CSR_VSIREG, ~0ULL);
+    ASSERT(read_csr(CSR_VSTOPEI) == 0); /* topei stays 0 */
+    write_csr(CSR_VSISELECT, ISELECT_EIDELIVERY);
+    write_csr(CSR_VSIREG, 1);
+    write_csr(CSR_HGEIE, 1ULL << 1);
+    ASSERT(read_csr(CSR_HGEIP) == 0); /* no signal reaches the hart */
+    ASSERT((read_csr(CSR_MIP) & MIP_SGEIP) == 0);
+    write_csr(CSR_HGEIE, 0);
+    write_csr(CSR_VSISELECT, ISELECT_EIE0);
+    write_csr(CSR_VSIREG, 0);
+    write_csr(CSR_VSISELECT, ISELECT_EIDELIVERY);
+    write_csr(CSR_VSIREG, 0);
+}
+
+/* ------------------------------------------------------------------ */
 
 BEGIN_TEST_MODULE(imsic_domain)
 ADD_TEST_CASE_HOOKS(domain_01_fn, "imsic_domain.01 active-domain s-file indirect window", TEST_MODE_M, 0, NULL, domain_teardown)
@@ -367,4 +427,5 @@ ADD_TEST_CASE_HOOKS(domain_05b_fn, "imsic_domain.06 invalid sidn blocks sireg fi
 ADD_TEST_CASE_HOOKS(domain_06_fn, "imsic_domain.07 vsireg with vgein zero raises virtual instruction", TEST_MODE_VS, EX_VI, domain_06_setup, domain_teardown)
 ADD_TEST_CASE_HOOKS(domain_07_fn, "imsic_domain.08 direct guest msi injects into vs", TEST_MODE_VS, 0, domain_07_setup, domain_07_teardown)
 ADD_TEST_CASE_HOOKS(domain_08_fn, "imsic_domain.09 background-domain msi raises msdei", TEST_MODE_M, 14, NULL, domain_teardown)
-END_TEST_MODULE(imsic_domain, "Smsdia supervisor-domain interrupt files: indirect CSRs, MSI, hgeip/hgeie, VS injection, MSDEI")
+ADD_TEST_CASE_HOOKS(domain_09_fn, "imsic_domain.10 tsm sanitize sequence drains guest-file pending", TEST_MODE_M, 0, NULL, domain_teardown)
+END_TEST_MODULE(imsic_domain, "Smsdia supervisor-domain interrupt files: indirect CSRs, MSI, hgeip/hgeie, VS injection, MSDEI, sanitize drain")
