@@ -418,6 +418,51 @@ static void domain_09_fn(void) {
 }
 
 /* ------------------------------------------------------------------ */
+/*  domain.11 odd file-window selects read zero / ignore writes        */
+/* ------------------------------------------------------------------ */
+
+static void domain_10_fn(void) {
+    /* AIA v1.0 section 3.7: selects 0x80-0xFF are the eip/eie array
+     * words (0x81 = eip1, 0xC1 = eie1, ..., 0xFF = eie63) and only
+     * 0x71 / 0x73-0x7F are reserved — none of them traps. The model
+     * collapses eip/eie into one 64-bit word, so the odd words read
+     * zero and ignore writes, same as the reserved selects; mireg,
+     * sireg and vsireg follow the same rule. */
+    static const uint64_t selects[] = { 0x75, 0x81, 0xC1, 0xFF };
+    guest_file_setup(1, 1, 1ULL << 1); /* vgein = 1 for the vsireg leg */
+
+    for (size_t i = 0; i < sizeof(selects) / sizeof(selects[0]); i++) {
+        uint64_t sel = selects[i];
+        write_csr(CSR_MISELECT, sel);
+        ASSERT(read_csr(CSR_MIREG) == 0);
+        write_csr(CSR_MIREG, ~0ULL); /* must not trap */
+        ASSERT(read_csr(CSR_MIREG) == 0); /* write was ignored */
+        write_csr(CSR_SISELECT, sel);
+        ASSERT(read_csr(CSR_SIREG) == 0);
+        write_csr(CSR_SIREG, ~0ULL);
+        ASSERT(read_csr(CSR_SIREG) == 0);
+        write_csr(CSR_VSISELECT, sel);
+        ASSERT(read_csr(CSR_VSIREG) == 0);
+        write_csr(CSR_VSIREG, ~0ULL);
+        ASSERT(read_csr(CSR_VSIREG) == 0);
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/*  domain.12 vsireg with vgein zero still traps on file selects       */
+/* ------------------------------------------------------------------ */
+
+static void domain_11_fn(void) {
+    /* The vgein gate is independent of the select parity: with
+     * hstatus.VGEIN = 0 every file-window select (here the odd eie1
+     * word 0xC1) is inaccessible and the access traps. */
+    write_csr(CSR_MSDCFG, 1);
+    write_csr(CSR_HSTATUS, read_csr(CSR_HSTATUS) & ~(0x3FULL << 12));
+    write_csr(CSR_VSISELECT, 0xC1);
+    read_csr(CSR_VSIREG); /* must trap with EX_II */
+}
+
+/* ------------------------------------------------------------------ */
 
 BEGIN_TEST_MODULE(imsic_domain)
 ADD_TEST_CASE_HOOKS(domain_01_fn, "imsic_domain.01 active-domain s-file indirect window", TEST_MODE_M, 0, NULL, domain_teardown)
@@ -430,4 +475,6 @@ ADD_TEST_CASE_HOOKS(domain_06_fn, "imsic_domain.07 vsireg with vgein zero raises
 ADD_TEST_CASE_HOOKS(domain_07_fn, "imsic_domain.08 direct guest msi injects into vs", TEST_MODE_VS, 0, domain_07_setup, domain_07_teardown)
 ADD_TEST_CASE_HOOKS(domain_08_fn, "imsic_domain.09 background-domain msi raises msdei", TEST_MODE_M, 14, NULL, domain_teardown)
 ADD_TEST_CASE_HOOKS(domain_09_fn, "imsic_domain.10 tsm scrub sequence claims guest-file pending", TEST_MODE_M, 0, NULL, domain_teardown)
+ADD_TEST_CASE_HOOKS(domain_10_fn, "imsic_domain.11 odd file-window selects read zero and ignore writes", TEST_MODE_M, 0, NULL, domain_teardown)
+ADD_TEST_CASE_HOOKS(domain_11_fn, "imsic_domain.12 vsireg with vgein zero still traps on file selects", TEST_MODE_M, EX_II, NULL, domain_teardown)
 END_TEST_MODULE(imsic_domain, "Smsdia supervisor-domain interrupt files: indirect CSRs, MSI, hgeip/hgeie, VS injection, MSDEI, guest-file scrub")

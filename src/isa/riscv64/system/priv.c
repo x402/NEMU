@@ -3117,7 +3117,10 @@ static inline bool csrind_permit_check(const uint32_t addr) {
     else if (miselect->val <= ISELECT_6F_MASK) longjmp_exception(EX_II);
     else if (miselect->val <= ISELECT_MAX_MASK) {
 #ifdef CONFIG_RV_IMSIC
-      if (miselect->val > ISELECT_7F_MASK && (miselect->val & 0x1)) longjmp_exception(EX_II);
+      /* AIA v1.0 section 3.7: selects 0x70-0xFF address the interrupt
+       * file's registers (eip0-eip63 at 0x80-0xBF, eie0-eie63 at
+       * 0xC0-0xFF); only 0x71 and 0x73-0x7F are reserved, and those read
+       * zero / ignore writes instead of trapping. */
 #else
       longjmp_exception(EX_II);
 #endif // CONFIG_RV_IMSIC
@@ -3141,10 +3144,7 @@ static inline bool csrind_permit_check(const uint32_t addr) {
       else if (siselect->val <= ISELECT_6F_MASK) longjmp_exception(EX_II);
       else if (siselect->val <= ISELECT_MAX_MASK) {
 #ifdef CONFIG_RV_IMSIC
-        if (
-          ((cpu.mode == MODE_S) && mvien->seie) ||
-          (siselect->val > ISELECT_7F_MASK && (siselect->val & 0x1))
-        ) longjmp_exception(EX_II);
+        if ((cpu.mode == MODE_S) && mvien->seie) longjmp_exception(EX_II);
 #ifdef CONFIG_RV_SMSTATEEN
         if(!(cpu.mode == MODE_M) && !mstateen0->imsic) longjmp_exception(EX_II);
 #endif // CONFIG_RV_SMSTATEEN
@@ -3170,10 +3170,7 @@ static inline bool csrind_permit_check(const uint32_t addr) {
 #ifdef CONFIG_RV_AIA
 #ifdef CONFIG_RV_IMSIC
         IFDEF(CONFIG_RV_SMSTATEEN, if (!mstateen0->imsic) longjmp_exception(EX_II);)
-        if (
-          (hstatus->vgein == 0 || hstatus->vgein > CONFIG_GEILEN) ||
-          (vsiselect->val > ISELECT_7F_MASK && (vsiselect->val & 0x1))
-        ) has_vi = true;
+        if (hstatus->vgein == 0 || hstatus->vgein > CONFIG_GEILEN) has_vi = true;
 #ifdef CONFIG_RV_SMSTATEEN
         if(!hstateen0->imsic) has_vi = true;
 #endif // CONFIG_RV_SMSTATEEN
@@ -3196,10 +3193,7 @@ static inline bool csrind_permit_check(const uint32_t addr) {
     else if (vsiselect->val <= ISELECT_6F_MASK) longjmp_exception(EX_II);
     else if (vsiselect->val <= ISELECT_MAX_MASK) {
 #ifdef CONFIG_RV_IMSIC
-      if (
-        (hstatus->vgein == 0 || hstatus->vgein > CONFIG_GEILEN) ||
-        (vsiselect->val > ISELECT_7F_MASK && (vsiselect->val & 0x1))
-      ) longjmp_exception(EX_II);
+      if (hstatus->vgein == 0 || hstatus->vgein > CONFIG_GEILEN) longjmp_exception(EX_II);
 #ifdef CONFIG_RV_SMSTATEEN
         if(!(cpu.mode == MODE_M) && !mstateen0->imsic) longjmp_exception(EX_II);
 #endif // CONFIG_RV_SMSTATEEN
