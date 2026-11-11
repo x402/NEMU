@@ -77,6 +77,11 @@ word_t isa_query_intr();
 void imsic_msi(int file_index, word_t iid);
 #endif
 
+// IMSIC supervisor-domain (Smsdia) file model (implemented per-ISA)
+#if defined(CONFIG_RV_IMSIC) && defined(CONFIG_RV_SMSDIA)
+void imsic_s_msi(int sidn, int hart, int file_idx, word_t iid);
+#endif
+
 // difftest
   // for dut
 bool isa_difftest_checkregs(CPU_state *ref_r, vaddr_t pc);

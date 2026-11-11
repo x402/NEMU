@@ -210,8 +210,8 @@
 		 * riscv,guest-index-bits = 0 the machine file of the hart whose
 		 * "<&intc 11>" entry appears Nth in interrupts-extended lives at
 		 * CONFIG_IMSIC_ADDRESS + N * 0x1000. The MSI write port
-		 * (seteipnum_le) is decoded at offset 0x40 of each file per
-		 * AIA v1.0 section 3.4.
+		 * (seteipnum_le) is decoded at offset 0x000 of each file per
+		 * AIA v1.0 section 3.5.
 		 *
 		 * Each interrupt file is a 64-bit eip/eie pair: identity zero is
 		 * reserved, so 63 is the largest implemented identity. AIA v1.0
@@ -225,6 +225,29 @@
 			#interrupt-cells = <2>;
 			interrupts-extended = <&intc 11 &intc1 11>;
 			riscv,num-ids = <63>;
+		};
+#endif
+
+#if defined(CONFIG_RV_IMSIC) && defined(CONFIG_RV_SMSDIA)
+		/*
+		 * IMSIC supervisor-domain interrupt-file array (SmmTT v0.49
+		 * section 6.1). Address = B + n*2^I + h*2^D + file*2^12 with
+		 * D = 13 (GEILEN = 1: one S file + G_0 per hart, page order
+		 * S,G0), hart-index-bits k = 1 and domain shift I = k + D = 14.
+		 * reg covers both implemented supervisor interrupt domains
+		 * (SIDN 0 host, SIDN 1 confidential); the machine-level array
+		 * above is deliberately kept in a separate address region per
+		 * AIA v1.0 section 3.6.
+		 */
+		imsic-s@CONFIG_IMSIC_S_ADDRESS {
+			compatible = "riscv,imsics";
+			reg = <0x0 CONFIG_IMSIC_S_ADDRESS 0x0 0x8000>;
+			interrupt-controller;
+			#interrupt-cells = <2>;
+			interrupts-extended = <&intc 9 &intc1 9>;
+			riscv,num-ids = <63>;
+			riscv,hart-index-bits = <1>;
+			riscv,guest-index-bits = <1>;
 		};
 #endif
 

@@ -190,6 +190,16 @@ config IMSIC_ADDRESS
   depends on RV_IMSIC
   default 0x30000000
 
+config IMSIC_S_ADDRESS
+  hex "Base address of the IMSIC supervisor-domain interrupt-file array"
+  depends on RV_IMSIC
+  default 0x30008000
+
+config SMSDIA_SIDN_NUM
+  int "Number of implemented supervisor interrupt domains (Smsdia)"
+  depends on RV_IMSIC
+  default 2
+
 config RV_SSTC
   bool "RISC-V Sstc Extension for Supervisor-mode Timer Interrupts"
   default n

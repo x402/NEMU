@@ -400,7 +400,17 @@ word_t isa_query_intr() {
       bool global_enable = (deleg ? ((cpu.mode == MODE_S) && mstatus->sie) || (cpu.mode < MODE_S) :
           ((cpu.mode == MODE_M) && mstatus->mie) || (cpu.mode < MODE_M));
 #endif
-      if (global_enable) return irq | INTR_BIT;
+      if (global_enable) {
+#ifdef CONFIG_RV_IMSIC
+        /* Route per the AIA delegation decision: a hideleg-delegated
+         * interrupt targets VS while the hart executes there, and HS
+         * otherwise; non-delegated interrupts go to M. */
+        bool hdelivered = (hdeleg & deleg) != 0;
+        cpu.interrupt_delegate.interrupt_to_vs = hdelivered && cpu.v;
+        cpu.interrupt_delegate.interrupt_to_hs = hdelivered && !cpu.v;
+#endif
+        return irq | INTR_BIT;
+      }
     }
   }
   return INTR_EMPTY;

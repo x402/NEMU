@@ -63,16 +63,30 @@ struct FromAIA {
 };
 
 #ifdef CONFIG_RV_IMSIC
-/* Minimal machine-level IMSIC interrupt file.
+/* Minimal IMSIC interrupt file.
  * Single 64-bit eip/eie register per file, covering interrupt identities
- * 0..63, matching the DTB riscv,num-ids = <64>. Supervisor/guest files and
- * multi-register identities are not modeled yet. */
-struct ImsicMachineFile {
+ * 0..63, matching the DTB riscv,num-ids = <63>. Supervisor/guest files and
+ * multi-register identities are not modeled yet. The same layout models
+ * machine, supervisor and guest interrupt files (AIA v1.0 section 3.7). */
+struct ImsicFile {
   uint64_t eidelivery;
   uint64_t eithreshold;
   uint64_t eip;
   uint64_t eie;
 };
+
+#ifdef CONFIG_RV_SMSDIA
+/* Supervisor-domain interrupt-file hierarchy (SmmTT v0.49 section 6.1):
+ * each supervisor interrupt domain (SIDN) owns one supervisor-level file
+ * plus GEILEN guest files, per hart. Only hart 0 drives this hart's
+ * interrupt signals; hart 1 exists for the two-hart DTB topology. */
+struct ImsicDomainFiles {
+  struct ImsicFile files[1 + CONFIG_GEILEN]; /* [0]=S file, [1+i]=G_i */
+};
+struct ImsicSupervisorModel {
+  struct ImsicDomainFiles domains[CONFIG_SMSDIA_SIDN_NUM];
+};
+#endif
 #endif
 
 
@@ -218,7 +232,10 @@ typedef struct {
   /* Machine interrupt files indexed by DTB file index (hart). NEMU's
    * execution model is single hart, so only file 0 drives interrupt
    * delivery; file 1 exists for the two-hart DTB topology. */
-  struct ImsicMachineFile imsic_machine_file[2];
+  struct ImsicFile imsic_machine_file[2];
+#ifdef CONFIG_RV_SMSDIA
+  struct ImsicSupervisorModel imsic_supervisor[2];
+#endif
   IpriosModule*  MIprios;
   IpriosModule*  MIprios_rdata;
   IpriosModule*  SIprios;

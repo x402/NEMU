@@ -37,6 +37,9 @@ void vp_set_dirty();
 inline word_t get_mip();
 inline word_t mstatus_read();
 inline word_t sstatus_read(bool vsreg_read, bool bare_read);
+#if defined(CONFIG_RV_IMSIC) && defined(CONFIG_RV_SMSDIA)
+void imsic_update_domain_signals();
+#endif
 
 rtlreg_t csr_array[4096] = {};
 
@@ -53,7 +56,7 @@ bool access_table[2][4][4] = {
   },
   {
     {T, F, F, F},
-    {T, T, F, F},
+    {T, T, T, F},
     {F, F, F, F},
     {T, T, T, T},
   }
@@ -1125,6 +1128,10 @@ static inline word_t get_hie() {
 inline word_t get_mip() {
   word_t tmp = 0;
 
+#if defined(CONFIG_RV_IMSIC) && defined(CONFIG_RV_SMSDIA)
+  imsic_update_domain_signals();
+#endif
+
   tmp = mip->val & (MIP_MASK_BASE | MIP_LCOFIP);
 
   IFDEF(CONFIG_RVH, tmp |= hvip->val & (MIP_VSSIP));
@@ -1164,6 +1171,12 @@ inline word_t get_mip() {
 #endif // CONFIG_RV_AIA
 
   IFDEF(CONFIG_RVH, tmp |= (hvip->vseip | cpu.non_reg_interrupt_pending.platform_irp_vseip) << IRQ_VS_EXT);
+
+#if defined(CONFIG_RV_SMSDIA) && defined(CONFIG_RVH)
+  /* The vgein-selected guest interrupt file signals VS external
+   * interrupts (SmmTT v0.49 section 6.3.1, AIA v1.0 section 3.8). */
+  tmp |= imsic_guest_vseip(msdcfg->sidn, hstatus->vgein) << IRQ_VS_EXT;
+#endif
 
   tmp |= (cpu.non_reg_interrupt_pending.platform_irp_meip | cpu.non_reg_interrupt_pending.from_aia_meip) << IRQ_M_EXT;
 
@@ -1660,8 +1673,69 @@ bool iselect_is_major_ip(uint64_t iselect) {
 }
 #endif
 
+#if defined(CONFIG_RV_IMSIC) && defined(CONFIG_RV_SMSDIA)
+/* Domain-facing signals of the Smsdia file hierarchy, recomputed from the
+ * file state in aia.c (SmmTT v0.49 section 6.3):
+ * - from_aia_seip / fromaia.stopei: the active domain's supervisor file
+ * - fromaia.hgeip / fromaia.vstopei: guest files, per msdcfg.SIDN/hstatus.VGEIN
+ * - msideip: per-domain pending summary over ALL implemented domains
+ *   (section 6.3.3: visible even when msdcfg.SIDN is not implemented)
+ * - hgeip/hgeie CSR cells: the element of the per-SIDN array selected by
+ *   msdcfg.SIDN (section 6.3.2); read-only zero on an invalid SIDN */
+void imsic_update_domain_signals() {
+  int active = msdcfg->sidn;
+  bool valid = imsic_sidn_implemented(active);
+  struct ImsicFile *sfile = imsic_domain_file(active, 0);
+
+  cpu.non_reg_interrupt_pending.from_aia_seip = valid && sfile && imsic_file_has_signal(sfile);
+
+  cpu.fromaia.hgeip = imsic_domain_hgeip(active);
+  hgeip->val = cpu.fromaia.hgeip & HGEIP_MASK;
+  hgeie->val = valid ? (imsic_hgeie_get(active) & HGEIE_MASK) : 0;
+
+  cpu.fromaia.stopei = (valid && sfile) ? imsic_file_topei(sfile) : 0;
+  int vgein = hstatus->vgein;
+  if (valid && vgein >= 1 && vgein <= CONFIG_GEILEN) {
+    struct ImsicFile *gfile = imsic_domain_file(active, vgein);
+    cpu.fromaia.vstopei = gfile ? imsic_file_topei(gfile) : 0;
+  } else {
+    cpu.fromaia.vstopei = 0;
+  }
+
+  uint64_t msid = 0;
+  for (int d = 0; d < CONFIG_SMSDIA_SIDN_NUM; d++) {
+    struct ImsicFile *dsf = imsic_domain_file(d, 0);
+    bool seip = dsf && imsic_file_has_signal(dsf);
+    bool sgeip = (imsic_domain_hgeip(d) & imsic_hgeie_get(d)) != 0;
+    if (seip || sgeip) msid |= 1UL << d;
+  }
+  msideip->val = msid;
+}
+
+/* Destructive claim on the active domain's supervisor file (xtopei write
+ * semantics, AIA v1.0 section 3.9). */
+static void imsic_domain_stopei_claim() {
+  struct ImsicFile *f = imsic_domain_file(msdcfg->sidn, 0);
+  if (imsic_sidn_implemented(msdcfg->sidn) && f) imsic_file_claim_top(f);
+  imsic_update_domain_signals();
+}
+
+/* Destructive claim on the vgein-selected guest file. */
+static void imsic_domain_vstopei_claim() {
+  int vgein = hstatus->vgein;
+  if (imsic_sidn_implemented(msdcfg->sidn) && vgein >= 1 && vgein <= CONFIG_GEILEN) {
+    struct ImsicFile *f = imsic_domain_file(msdcfg->sidn, vgein);
+    if (f) imsic_file_claim_top(f);
+  }
+  imsic_update_domain_signals();
+}
+#endif
+
 static word_t csr_read(uint32_t csrid) {
   word_t *src = csr_decode(csrid);
+#if defined(CONFIG_RV_IMSIC) && defined(CONFIG_RV_SMSDIA)
+  imsic_update_domain_signals();
+#endif
   switch (csrid) {
     /************************* Unprivileged and User-Level CSRs *************************/
 #ifndef CONFIG_FPU_NONE
@@ -1761,6 +1835,17 @@ static word_t csr_read(uint32_t csrid) {
       if (siselect_is_major_ip) {
         return cpu.SIprios_rdata->iprios[(siselect->val - ISELECT_2F_MASK - 1) >> 1].val;
       }
+#ifdef CONFIG_RV_SMSDIA
+      /* siselect/sireg operate on the active domain's supervisor file
+       * (SmmTT v0.49 section 6.3.1). */
+      if (imsic_select_is_file_window(siselect->val)) {
+        struct ImsicFile *f = imsic_domain_file(msdcfg->sidn, 0);
+        if (imsic_sidn_implemented(msdcfg->sidn) && f) {
+          return imsic_file_read(f, siselect->val);
+        }
+        return 0;
+      }
+#endif
       return 0;
     }
 #endif // CONFIG_RV_IMSIC
@@ -1819,6 +1904,18 @@ static word_t csr_read(uint32_t csrid) {
       if (vsiselect_is_major_ip) {
         return cpu.SIprios_rdata->iprios[(siselect->val - ISELECT_2F_MASK - 1) >> 1].val;
       }
+#ifdef CONFIG_RV_SMSDIA
+      /* vsiselect/vsireg access the guest interrupt file selected by
+       * hstatus.VGEIN in the active domain (SmmTT v0.49 section 6.3.1). */
+      if (imsic_select_is_file_window(vsiselect->val)) {
+        int vgein = hstatus->vgein;
+        if (imsic_sidn_implemented(msdcfg->sidn) && vgein >= 1 && vgein <= CONFIG_GEILEN) {
+          struct ImsicFile *f = imsic_domain_file(msdcfg->sidn, vgein);
+          if (f) return imsic_file_read(f, vsiselect->val);
+        }
+        return 0;
+      }
+#endif
       return 0;
     }
 #endif
@@ -2144,7 +2241,14 @@ static void csr_write(uint32_t csrid, word_t src) {
 
 #ifdef CONFIG_RV_IMSIC
     case CSR_STOPI: return;
-    case CSR_STOPEI: return;
+    case CSR_STOPEI:
+#ifdef CONFIG_RV_SMSDIA
+      /* xtopei write claims the reported identity (AIA v1.0 section 3.9);
+       * in VS the S-mode stopei address aliases vstopei. */
+      if (cpu.v) imsic_domain_vstopei_claim();
+      else imsic_domain_stopei_claim();
+#endif
+      return;
     case CSR_SIREG:
     {
       if (cpu.v) { break; }
@@ -2152,6 +2256,15 @@ static void csr_write(uint32_t csrid, word_t src) {
         cpu.SIprios->iprios[(siselect->val - ISELECT_2F_MASK - 1) >> 1].val = src;
         update_siprios();
       }
+#ifdef CONFIG_RV_SMSDIA
+      else if (imsic_select_is_file_window(siselect->val)) {
+        struct ImsicFile *f = imsic_domain_file(msdcfg->sidn, 0);
+        if (imsic_sidn_implemented(msdcfg->sidn) && f) {
+          imsic_file_write(f, siselect->val, src, false);
+          imsic_update_domain_signals();
+        }
+      }
+#endif
       break;
     }
 #endif // CONFIG_RV_IMSIC
@@ -2204,8 +2317,28 @@ static void csr_write(uint32_t csrid, word_t src) {
       if (((hstatus_t*)&src)->hupmm != 0b01) { // 0b01 is reserved
         hstatus->val = mask_bitset(hstatus->val, HSTATUS_WMASK_HUPMM, src);
       }
+#ifdef CONFIG_RV_SMSDIA
+      /* hstatus.vgein is read-only zero while msdcfg.SIDN does not
+       * select an implemented supervisor interrupt domain (SmmTT v0.49
+       * section 6.3.1). */
+      if (!imsic_sidn_implemented(msdcfg->sidn)) hstatus->vgein = 0;
+#endif
       break;
     case CSR_HIE: mie->val = mask_bitset(mie->val, HIE_WMASK & (mideleg->val | MIDELEG_FORCED_MASK), src); break;
+
+#ifdef CONFIG_RV_IMSIC
+#ifdef CONFIG_RV_SMSDIA
+    /* hgeie is one element of a per-SIDN array, selected by msdcfg.SIDN
+     * (SmmTT v0.49 section 6.3.2); hgeip is read-only. */
+    case CSR_HGEIE:
+      if (imsic_sidn_implemented(msdcfg->sidn)) {
+        imsic_hgeie_set(msdcfg->sidn, src & HGEIE_MASK);
+        imsic_update_domain_signals();
+      }
+      break;
+    case CSR_HGEIP: return;
+#endif
+#endif
     case CSR_HCOUNTEREN: hcounteren->val = mask_bitset(hcounteren->val, COUNTEREN_MASK, src); break;
 
 #ifdef CONFIG_RV_AIA
@@ -2263,8 +2396,25 @@ static void csr_write(uint32_t csrid, word_t src) {
 
 #ifdef CONFIG_RV_IMSIC
     case CSR_VSTOPI: return;
-    case CSR_VSTOPEI: return;
-    case CSR_VSIREG: return;
+    case CSR_VSTOPEI:
+#ifdef CONFIG_RV_SMSDIA
+      imsic_domain_vstopei_claim();
+#endif
+      return;
+    case CSR_VSIREG:
+    {
+#ifdef CONFIG_RV_SMSDIA
+      int vgein = hstatus->vgein;
+      if (imsic_sidn_implemented(msdcfg->sidn) && vgein >= 1 && vgein <= CONFIG_GEILEN) {
+        struct ImsicFile *f = imsic_domain_file(msdcfg->sidn, vgein);
+        if (f) {
+          imsic_file_write(f, vsiselect->val, src, true);
+          imsic_update_domain_signals();
+        }
+      }
+#endif
+      return;
+    }
 #endif // CONFIG_RV_IMSIC
 
 #endif // CONFIG_RVH
@@ -2380,6 +2530,9 @@ static void csr_write(uint32_t csrid, word_t src) {
       new_val.wpri1 = 0;
       new_val.pad0 = 0;
       msdcfg->val = new_val.val;
+#ifdef CONFIG_RV_SMSDIA
+      imsic_update_domain_signals();
+#endif
       break;
     }
 #endif // CONFIG_RV_SMMTT
@@ -2888,6 +3041,19 @@ static bool aia_extension_permit_check(const word_t *dest_access, bool is_write)
       longjmp_exception(EX_II);
     }
   }
+#ifdef CONFIG_RV_SMSDIA
+  /* Invalid active SIDN: stopei raises illegal instruction, and sireg
+   * file-window accesses from M/HS raise illegal instruction (SmmTT
+   * v0.49 section 6.3.1). In VS the vgein checks above apply. */
+  if (!imsic_sidn_implemented(msdcfg->sidn) && !cpu.v) {
+    if (is_access(stopei)) longjmp_exception(EX_II);
+    if (is_access(sireg) && imsic_select_is_file_window(siselect->val)) longjmp_exception(EX_II);
+  }
+  if (cpu.v && (hstatus->vgein == 0 || hstatus->vgein > CONFIG_GEILEN)
+      && is_access(vsireg) && imsic_select_is_file_window(vsiselect->val)) {
+    has_vi = true;
+  }
+#endif
   if (is_access(sip) || is_access(sie)) {
     if (cpu.v && (cpu.mode == MODE_S) && hvictl->vti) {
       has_vi = true;
@@ -3103,6 +3269,9 @@ static inline void csr_permit_check(uint32_t addr, bool is_write) {
 
 #ifdef CONFIG_RV_IMSIC
 static void sync_old_xtopei() {
+#if defined(CONFIG_RV_SMSDIA)
+  imsic_update_domain_signals();
+#endif
   cpu.old_mtopei = cpu.fromaia.mtopei;
   cpu.old_stopei = cpu.fromaia.stopei;
   cpu.old_vstopei = cpu.fromaia.vstopei;

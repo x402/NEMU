@@ -51,5 +51,23 @@ word_t imsic_indirect_read(word_t iselect);
 void imsic_indirect_write(word_t iselect, word_t src);
 word_t imsic_mtopei_claim();
 
+#ifdef CONFIG_RV_SMSDIA
+// Supervisor-domain (Smsdia) file hierarchy (implemented in aia.c)
+bool imsic_sidn_implemented(int sidn);
+void imsic_domain_model_reset();
+struct ImsicFile *imsic_domain_file(int sidn, int file_idx);
+bool imsic_file_has_signal(struct ImsicFile *f);
+word_t imsic_file_topei(struct ImsicFile *f);
+bool imsic_file_claim_top(struct ImsicFile *f);
+word_t imsic_file_read(struct ImsicFile *f, word_t iselect);
+void imsic_file_write(struct ImsicFile *f, word_t iselect, word_t src, bool is_guest);
+void imsic_s_msi(int sidn, int hart, int file_idx, word_t iid);
+uint64_t imsic_domain_hgeip(int sidn);
+bool imsic_guest_vseip(int sidn, int vgein);
+uint64_t imsic_hgeie_get(int sidn);
+void imsic_hgeie_set(int sidn, uint64_t v);
+bool imsic_select_is_file_window(word_t iselect);
+#endif
+
 #endif // __AIA_H__
 #endif // CONFIG_RV_IMSIC

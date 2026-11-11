@@ -30,6 +30,9 @@ void init_smstateen();
 #ifdef CONFIG_RV_IMSIC
 void init_iprio();
 #endif
+#ifdef CONFIG_RV_SMSDIA
+void imsic_domain_model_reset();
+#endif
 void init_custom_csr();
 #ifdef CONFIG_RV_PMA_CSR
 void init_pma();
@@ -228,6 +231,10 @@ void init_isa() {
 
 #ifdef CONFIG_RV_IMSIC
   init_iprio();
+#endif
+
+#ifdef CONFIG_RV_SMSDIA
+  imsic_domain_model_reset();
 #endif
 
   IFDEF(CONFIG_RV_SMSTATEEN, init_smstateen());
