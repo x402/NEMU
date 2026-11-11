@@ -1900,9 +1900,9 @@ static word_t csr_read(uint32_t csrid) {
     case CSR_VSTOPEI: return cpu.old_vstopei;
     case CSR_VSIREG:
     {
-      bool vsiselect_is_major_ip = iselect_is_major_ip(siselect->val);
+      bool vsiselect_is_major_ip = iselect_is_major_ip(vsiselect->val);
       if (vsiselect_is_major_ip) {
-        return cpu.SIprios_rdata->iprios[(siselect->val - ISELECT_2F_MASK - 1) >> 1].val;
+        return cpu.SIprios_rdata->iprios[(vsiselect->val - ISELECT_2F_MASK - 1) >> 1].val;
       }
 #ifdef CONFIG_RV_SMSDIA
       /* vsiselect/vsireg access the guest interrupt file selected by
