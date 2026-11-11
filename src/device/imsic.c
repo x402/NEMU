@@ -21,7 +21,10 @@
  * Decodes only the MSI write port seteipnum_le at offset 0x000 of each
  * 4 KiB interrupt file (AIA v1.0 section 3.5; seteipnum_be at 0x004 is
  * not modeled) and forwards the written identity to the ISA-level file
- * model (aia.c). Reads and other offsets are ignored.
+ * model (aia.c). Per section 3.5 only naturally aligned 32-bit writes
+ * carry an MSI — every other access is ignored — and a read of
+ * seteipnum_le returns zero in all cases, so the backing store is kept
+ * all-zero after every write.
  *
  * Two regions are mapped:
  * - machine files at CONFIG_IMSIC_ADDRESS (2 harts x 1 file);
@@ -51,23 +54,34 @@ static uint8_t *imsic_s_base = NULL;
 #endif
 
 static void imsic_io_handler(uint32_t offset, int len, bool is_write) {
-  if (!is_write || len != 4) return;
-  uint32_t file_index = offset / IMSIC_FILE_SPAN;
-  if (file_index >= IMSIC_FILE_NUM) return;
-  if (offset % IMSIC_FILE_SPAN != IMSIC_SETEIPNUM_LE) return;
-  word_t iid = *(uint32_t *)(imsic_base + offset);
-  imsic_msi(file_index, iid);
+  if (!is_write) return;
+  if (len == 4 && offset % IMSIC_FILE_SPAN == IMSIC_SETEIPNUM_LE) {
+    uint32_t file_index = offset / IMSIC_FILE_SPAN;
+    if (file_index < IMSIC_FILE_NUM) {
+      word_t iid = *(uint32_t *)(imsic_base + offset);
+      imsic_msi(file_index, iid);
+    }
+  }
+  /* map_write already committed the store to the backing RAM; clear it so
+   * reads of the file page always return zero (AIA v1.0 section 3.5). */
+  if (offset + (uint32_t)len <= IMSIC_REGION_SIZE) {
+    memset(imsic_base + offset, 0, len);
+  }
 }
 
 #ifdef CONFIG_RV_SMSDIA
 static void imsic_s_io_handler(uint32_t offset, int len, bool is_write) {
-  if (!is_write || len != 4) return;
-  if (offset % IMSIC_FILE_SPAN != IMSIC_SETEIPNUM_LE) return;
-  uint32_t sidn = offset / IMSIC_S_DOMAIN_SPAN;
-  uint32_t hart = (offset % IMSIC_S_DOMAIN_SPAN) / IMSIC_S_HART_SPAN;
-  uint32_t file_idx = (offset % IMSIC_S_HART_SPAN) / IMSIC_FILE_SPAN;
-  word_t iid = *(uint32_t *)(imsic_s_base + offset);
-  imsic_s_msi(sidn, hart, file_idx, iid);
+  if (!is_write) return;
+  if (len == 4 && offset % IMSIC_FILE_SPAN == IMSIC_SETEIPNUM_LE) {
+    uint32_t sidn = offset / IMSIC_S_DOMAIN_SPAN;
+    uint32_t hart = (offset % IMSIC_S_DOMAIN_SPAN) / IMSIC_S_HART_SPAN;
+    uint32_t file_idx = (offset % IMSIC_S_HART_SPAN) / IMSIC_FILE_SPAN;
+    word_t iid = *(uint32_t *)(imsic_s_base + offset);
+    imsic_s_msi(sidn, hart, file_idx, iid);
+  }
+  if (offset + (uint32_t)len <= IMSIC_S_REGION_SIZE) {
+    memset(imsic_s_base + offset, 0, len);
+  }
 }
 #endif
 

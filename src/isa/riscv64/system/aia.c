@@ -402,7 +402,12 @@ void imsic_hgeie_set(int sidn, uint64_t v) {
 }
 
 /* Indirect-CSR selectors that reach interrupt-file registers in the
- * single-64-bit-identity model (eidelivery/eithreshold/eip0/eie0). */
+ * single-64-bit-identity model (eidelivery/eithreshold/eip0/eie0).
+ * Model note: real interrupt files carry 32-bit eip/eie words (eie0 at
+ * 0xC0 covers identities 0-31, eie1 at 0xC1 covers 32-63, ...); this
+ * model collapses the whole array into one 64-bit word at select 0xC0,
+ * so 0xC1+ reads zero and writes are ignored, and software that enables
+ * or drains identities word-by-word still behaves correctly on both. */
 bool imsic_select_is_file_window(word_t iselect) {
   return iselect == 0x70 || iselect == 0x72 || iselect == 0x80 || iselect == 0xC0;
 }
