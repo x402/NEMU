@@ -137,7 +137,13 @@ word_t raise_intr(word_t NO, vaddr_t epc) {
   bool delegVS = intr_deleg_VS(NO);
   delegM = !delegS && !delegVS && !isNMI;
   delegS &= !delegVS;
-#ifdef CONFIG_RV_IMSIC
+#if defined(CONFIG_RV_IMSIC) && defined(CONFIG_SHARE)
+  // The difftest reference follows the DUT: difftest_interrupt_delegate()
+  // hands over where the DUT delivered this interrupt right before this
+  // call, so that value replaces the decision derived above. No other build
+  // has a producer for it; they keep the target that mideleg, hideleg and V
+  // select (Privileged ISA 3.1.8 and 5.6.2): S-level interrupts that mideleg
+  // delegates go to HS unless hideleg passes them on to VS.
   if (NO & INTR_BIT) {
     delegS  = cpu.interrupt_delegate.interrupt_to_hs;
     delegVS = cpu.interrupt_delegate.interrupt_to_vs;
@@ -400,17 +406,7 @@ word_t isa_query_intr() {
       bool global_enable = (deleg ? ((cpu.mode == MODE_S) && mstatus->sie) || (cpu.mode < MODE_S) :
           ((cpu.mode == MODE_M) && mstatus->mie) || (cpu.mode < MODE_M));
 #endif
-      if (global_enable) {
-#ifdef CONFIG_RV_IMSIC
-        /* Route per the AIA delegation decision: a hideleg-delegated
-         * interrupt targets VS while the hart executes there, and HS
-         * otherwise; non-delegated interrupts go to M. */
-        bool hdelivered = (hdeleg & deleg) != 0;
-        cpu.interrupt_delegate.interrupt_to_vs = hdelivered && cpu.v;
-        cpu.interrupt_delegate.interrupt_to_hs = hdelivered && !cpu.v;
-#endif
-        return irq | INTR_BIT;
-      }
+      if (global_enable) return irq | INTR_BIT;
     }
   }
   return INTR_EMPTY;

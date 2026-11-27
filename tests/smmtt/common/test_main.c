@@ -74,7 +74,10 @@ void trap_handler(void) {
 
     if (prev_mode == 0x1) {
         uint64_t code = mcause & MCAUSE_CODE_MASK;
-        if (code == EX_ECALL_S || code == EX_ECALL_VS) {
+        /* An interrupt that reached M-mode from S-level is a trap to
+         * report: its cause code can equal an ecall code once the
+         * interrupt bit is masked off (SEIP and S ecall are both 9). */
+        if (!(mcause & MCAUSE_MASK) && (code == EX_ECALL_S || code == EX_ECALL_VS)) {
             got_trap = 0;
         } else {
             got_trap = 1;

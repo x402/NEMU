@@ -227,6 +227,11 @@ typedef struct {
   trap_info_t trapInfo;
 
 #ifdef CONFIG_RV_IMSIC
+  /* Where the DUT delivered the interrupt being raised. Only the difftest
+   * reference build uses it: difftest_interrupt_delegate() writes it and
+   * raise_intr() reads it. No build computes it locally, so nothing can
+   * overwrite the DUT's value before it is read; other builds derive the
+   * target from mideleg, hideleg and V. */
   struct InterruptDelegate interrupt_delegate;
   struct FromAIA fromaia;
   /* Machine interrupt files indexed by DTB file index (hart). NEMU's
