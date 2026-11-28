@@ -6,16 +6,7 @@
 // interrupt file per advertised hart.
 
 #include "test_main.h"
-
-/* Must match CONFIG_IMSIC_ADDRESS (NEMU src/isa/riscv64/Kconfig) */
-#define IMSIC_MMIO_BASE 0x30000000ULL
-#define IMSIC_SETEIPNUM_LE 0x000  /* AIA v1.0 section 3.5 */
-
-/* Indirect CSR selectors of the machine interrupt file (AIA v1.0) */
-#define ISELECT_EIDELIVERY  0x70
-#define ISELECT_EITHRESHOLD 0x72
-#define ISELECT_EIP0        0x80  /* RV64: identities 63:0 */
-#define ISELECT_EIE0        0xC0  /* RV64: identities 63:0 */
+#include "imsic.h"
 
 #define MIP_MEIP (1ULL << 11)
 #define FW_IPI_IID 1
@@ -46,11 +37,19 @@ static void imsic_trigger_msi(uint64_t iid) {
     *(volatile uint32_t *)(IMSIC_MMIO_BASE + IMSIC_SETEIPNUM_LE) = (uint32_t)iid;
 }
 
-/* ------------------------------------------------------------------ */
-/*  imsic.01 indirect window: eidelivery/eithreshold/eie read-write    */
-/* ------------------------------------------------------------------ */
+/* mtopei as claimed by the trap hook of imsic.05 */
+static volatile uint64_t handler_claimed_topei;
 
-static void imsic_01_fn(void) {
+static void meip_claim_hook(uint64_t mcause) {
+    if (mcause == 11) { /* IRQ_M_EXT */
+        handler_claimed_topei = read_csr(CSR_MTOPEI);
+    }
+}
+
+TEST_MODULE(imsic, "AIA/IMSIC spike - machine file indirect CSRs, MSI injection, "
+                  "mtopei claim", .teardown = imsic_teardown)
+
+TEST(imsic, 01, M, NO_TRAP, "indirect window file CSRs rw") {
     uint64_t v;
     write_csr(CSR_MISELECT, ISELECT_EIDELIVERY);
     write_csr(CSR_MIREG, 1);
@@ -72,11 +71,7 @@ static void imsic_01_fn(void) {
     ASSERT(v == 0);
 }
 
-/* ------------------------------------------------------------------ */
-/*  imsic.02 MSI write sets pending state; claim via mtopei clears it  */
-/* ------------------------------------------------------------------ */
-
-static void imsic_02_fn(void) {
+TEST(imsic, 02, M, NO_TRAP, "msi pending and mtopei claim") {
     imsic_file_setup();
     /* quiet baseline: no pending, no visible meip */
     ASSERT((read_csr(CSR_MIP) & MIP_MEIP) == 0);
@@ -96,11 +91,7 @@ static void imsic_02_fn(void) {
     ASSERT(read_csr(CSR_MTOPEI) == 0);
 }
 
-/* ------------------------------------------------------------------ */
-/*  imsic.03 disabled eidelivery gates delivery but not the file       */
-/* ------------------------------------------------------------------ */
-
-static void imsic_03_fn(void) {
+TEST(imsic, 03, M, NO_TRAP, "eidelivery gates delivery not file") {
     imsic_file_setup();
     write_csr(CSR_MISELECT, ISELECT_EIDELIVERY);
     write_csr(CSR_MIREG, 0);                 /* delivery disabled */
@@ -117,11 +108,7 @@ static void imsic_03_fn(void) {
     ASSERT(read_csr(CSR_MTOPEI) != 0);       /* drain */
 }
 
-/* ------------------------------------------------------------------ */
-/*  imsic.04 eithreshold excludes identities P and higher              */
-/* ------------------------------------------------------------------ */
-
-static void imsic_04_fn(void) {
+TEST(imsic, 04, M, NO_TRAP, "eithreshold filters identity") {
     imsic_file_setup();
     write_csr(CSR_MISELECT, ISELECT_EITHRESHOLD);
     write_csr(CSR_MIREG, FW_IPI_IID);        /* identity 1 excluded */
@@ -134,19 +121,7 @@ static void imsic_04_fn(void) {
     ASSERT(read_csr(CSR_MTOPEI) != 0);       /* drain */
 }
 
-/* ------------------------------------------------------------------ */
-/*  imsic.05 meip trap taken and claimed from the handler              */
-/* ------------------------------------------------------------------ */
-
-static volatile uint64_t handler_claimed_topei;
-
-static void meip_claim_hook(uint64_t mcause) {
-    if (mcause == 11) { /* IRQ_M_EXT */
-        handler_claimed_topei = read_csr(CSR_MTOPEI);
-    }
-}
-
-static void imsic_05_fn(void) {
+TEST(imsic, 05, M, 11, "meip trap with handler claim") {
     handler_claimed_topei = 0;
     test_trap_hook = meip_claim_hook;
     imsic_file_setup();
@@ -165,11 +140,7 @@ static void imsic_05_fn(void) {
     ASSERT((read_csr(CSR_MIP) & MIP_MEIP) == 0);
 }
 
-/* ------------------------------------------------------------------ */
-/*  imsic.06 machine-file MSIs never set msideip (SID domain summary)  */
-/* ------------------------------------------------------------------ */
-
-static void imsic_06_fn(void) {
+TEST(imsic, 06, M, NO_TRAP, "machine msi leaves msideip clear") {
     imsic_file_setup();
     imsic_trigger_msi(FW_IPI_IID);
     ASSERT((read_csr(CSR_MIP) & MIP_MEIP) != 0);
@@ -178,11 +149,3 @@ static void imsic_06_fn(void) {
     ASSERT(read_csr(CSR_MSIDEIP) == 0);
     ASSERT(read_csr(CSR_MTOPEI) != 0); /* drain */
 }
-
-BEGIN_TEST_MODULE(imsic)ADD_TEST_CASE_HOOKS(imsic_01_fn, "imsic.01 indirect window file CSRs rw", TEST_MODE_M, 0, NULL, imsic_teardown)
-ADD_TEST_CASE_HOOKS(imsic_02_fn, "imsic.02 msi pending and mtopei claim", TEST_MODE_M, 0, NULL, imsic_teardown)
-ADD_TEST_CASE_HOOKS(imsic_03_fn, "imsic.03 eidelivery gates delivery not file", TEST_MODE_M, 0, NULL, imsic_teardown)
-ADD_TEST_CASE_HOOKS(imsic_04_fn, "imsic.04 eithreshold filters identity", TEST_MODE_M, 0, NULL, imsic_teardown)
-ADD_TEST_CASE_HOOKS(imsic_05_fn, "imsic.05 meip trap with handler claim", TEST_MODE_M, 11, NULL, imsic_teardown)
-ADD_TEST_CASE_HOOKS(imsic_06_fn, "imsic.06 machine msi leaves msideip clear", TEST_MODE_M, 0, NULL, imsic_teardown)
-END_TEST_MODULE(imsic, "AIA/IMSIC spike - machine file indirect CSRs, MSI injection, mtopei claim")

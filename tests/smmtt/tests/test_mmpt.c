@@ -1,37 +1,6 @@
 // Description: CSR MMPT configuration & WARL checks
 #include "test_main.h"
 
-/* ------------------------------------------------------------------ */
-/*  S-mode trap helpers                                                */
-/* ------------------------------------------------------------------ */
-
-static void s_mode_read_mmpt(void) {
-    uint64_t val;
-    asm volatile ("csrr %0, 0x382" : "=r"(val));
-    (void)val;
-    asm volatile ("ecall");
-}
-
-static void s_mode_write_mmpt(void) {
-    uint64_t val = 0x1;
-    asm volatile ("csrw 0x382, %0" :: "r"(val));
-    asm volatile ("ecall");
-}
-
-static void s_mode_csrrs_mmpt(void) {
-    /* csrrs with non-zero rs1 from S-mode should trap EX_II */
-    uint64_t val = 0x1;
-    asm volatile ("csrrs zero, 0x382, %0" :: "r"(val));
-    asm volatile ("ecall");
-}
-
-static void s_mode_csrrc_mmpt(void) {
-    /* csrrc with non-zero rs1 from S-mode should trap EX_II */
-    uint64_t val = 0x1;
-    asm volatile ("csrrc zero, 0x382, %0" :: "r"(val));
-    asm volatile ("ecall");
-}
-
 /* For MPT cache flush test — S-mode load from a page tracked by MPT */
 #define TEST_DATA_ADDR 0x80100000ULL
 
@@ -39,28 +8,20 @@ static void s_mode_load_data(void) {
     volatile uint64_t *ptr = (uint64_t *)TEST_DATA_ADDR;
     uint64_t val = *ptr;
     (void)val;
-    asm volatile ("ecall");
 }
 
-/* ------------------------------------------------------------------ */
-/*  mmpt.01 — initial value is 0                                       */
-/* ------------------------------------------------------------------ */
+TEST_MODULE(mmpt, "CSR MMPT configuration & WARL checks", .teardown = mpt_teardown)
 
-static void mmpt_01_fn(void) {
+TEST(mmpt, 01, M, NO_TRAP, "mmpt initial value") {
     uint64_t val = read_csr(CSR_MMPT);
     ASSERT(val == 0);
 }
 
-/* ------------------------------------------------------------------ */
-/*  mmpt.02 — bare mode write clears sdid and ppn                      */
-/*                                                                     */
-/*  Writes mode=5 (reserved, >3). Since the reset value of mode is 0   */
-/*  (Bare) and mode>3 WARL-keeps the old value, mode stays 0.          */
-/*  The Bare (mode==0) path then forces sdid=0 and ppn=0, overriding   */
-/*  the sdid=1 that was written in the raw value.                     */
-/* ------------------------------------------------------------------ */
-
-static void mmpt_02_fn(void) {
+/* Writes mode=5 (reserved, >3). Since the reset value of mode is 0 */
+/* (Bare) and mode>3 WARL-keeps the old value, mode stays 0. The Bare */
+/* (mode==0) path then forces sdid=0 and ppn=0, overriding the sdid=1 */
+/* that was written in the raw value. */
+TEST(mmpt, 02, M, NO_TRAP, "bare mode write clears sdid and ppn") {
     /* mode=5 (>3) → WARL keeps old mode=0 → Bare path clears sdid/ppn */
     write_csr(CSR_MMPT, (1ULL << 52) | (5ULL << 60));
     uint64_t val = read_csr(CSR_MMPT);
@@ -69,11 +30,7 @@ static void mmpt_02_fn(void) {
     ASSERT(mmpt_ppn(val) == 0);
 }
 
-/* ------------------------------------------------------------------ */
-/*  mmpt.03 — Smmpt43 mode write (mode=1)                              */
-/* ------------------------------------------------------------------ */
-
-static void mmpt_03_fn(void) {
+TEST(mmpt, 03, M, NO_TRAP, "smmpt43 mode write") {
     uint64_t ppn_val = 0x12345;
     uint64_t write_val = (1ULL << 60) | (1ULL << 52) | ppn_val;
     write_csr(CSR_MMPT, write_val);
@@ -83,11 +40,7 @@ static void mmpt_03_fn(void) {
     ASSERT(mmpt_ppn(val) == ppn_val);
 }
 
-/* ------------------------------------------------------------------ */
-/*  mmpt.04 — Smmpt52 mode write (mode=2)                              */
-/* ------------------------------------------------------------------ */
-
-static void mmpt_04_fn(void) {
+TEST(mmpt, 04, M, NO_TRAP, "smmpt52 mode write") {
     uint64_t ppn_val = 0x12345;
     uint64_t write_val = (2ULL << 60) | (2ULL << 52) | ppn_val;
     write_csr(CSR_MMPT, write_val);
@@ -97,14 +50,9 @@ static void mmpt_04_fn(void) {
     ASSERT(mmpt_ppn(val) == ppn_val);
 }
 
-/* ------------------------------------------------------------------ */
-/*  mmpt.05 — Smmpt64 PPN alignment                                    */
-/*                                                                     */
-/*  When MODE=Smmpt64 (3), the root page table must be aligned to      */
-/*  32KiB, so the low 3 bits of PPN are cleared by hardware.          */
-/* ------------------------------------------------------------------ */
-
-static void mmpt_05_fn(void) {
+/* When MODE=Smmpt64 (3), the root page table must be aligned to 32KiB, */
+/* so the low 3 bits of PPN are cleared by hardware. */
+TEST(mmpt, 05, M, NO_TRAP, "smmpt64 ppn alignment") {
     uint64_t ppn_val = 0x12345 | 0x7;  /* low 3 bits set */
     uint64_t write_val = (3ULL << 60) | (1ULL << 52) | ppn_val;
     write_csr(CSR_MMPT, write_val);
@@ -113,14 +61,9 @@ static void mmpt_05_fn(void) {
     ASSERT(mmpt_ppn(val) == (ppn_val & ~0x7ULL));  /* low 3 bits cleared */
 }
 
-/* ------------------------------------------------------------------ */
-/*  mmpt.06 — Illegal mode WARL                                        */
-/*                                                                     */
-/*  Modes 4-13 are reserved. Writing a reserved mode (e.g., 4) keeps   */
-/*  the previous valid mode value.                                     */
-/* ------------------------------------------------------------------ */
-
-static void mmpt_06_fn(void) {
+/* Modes 4-13 are reserved. Writing a reserved mode (e.g., 4) keeps the */
+/* previous valid mode value. */
+TEST(mmpt, 06, M, NO_TRAP, "illegal mode warl") {
     /* First establish a valid mode (Smmpt43 = 1) */
     write_csr(CSR_MMPT, (1ULL << 60));
     uint64_t val1 = read_csr(CSR_MMPT);
@@ -131,14 +74,9 @@ static void mmpt_06_fn(void) {
     ASSERT(mmpt_mode(val2) == mmpt_mode(val1));
 }
 
-/* ------------------------------------------------------------------ */
-/*  mmpt.07 — SDID boundary values (0 and 63)                          */
-/*                                                                     */
-/*  SDID is a 6-bit WARL field supporting values 0 through 63          */
-/*  (SDIDMAX=63). Both extremes are legal.                             */
-/* ------------------------------------------------------------------ */
-
-static void mmpt_07_fn(void) {
+/* SDID is a 6-bit WARL field supporting values 0 through 63 */
+/* (SDIDMAX=63). Both extremes are legal. */
+TEST(mmpt, 07, M, NO_TRAP, "sdid boundary values") {
     /* SDID = 0 (minimum) */
     write_csr(CSR_MMPT, (1ULL << 60) | (0ULL << 52) | 0x1000);
     uint64_t val = read_csr(CSR_MMPT);
@@ -150,14 +88,32 @@ static void mmpt_07_fn(void) {
     ASSERT(mmpt_sdid(val) == 63);
 }
 
-/* ------------------------------------------------------------------ */
-/*  mmpt.12 — M-mode csrrs with rs1=0 reads without trap               */
-/*                                                                     */
-/*  Per RISC-V spec, csrrs with rs1=x0 is a pure read — even for      */
-/*  M-mode-only CSRs, the is_write flag is false, so no trap.         */
-/* ------------------------------------------------------------------ */
+TEST(mmpt, 08, S, EX_II, "s-mode csrr mmpt traps") {
+    uint64_t val;
+    asm volatile ("csrr %0, 0x382" : "=r"(val));
+    (void)val;
+}
 
-static void mmpt_12_fn(void) {
+TEST(mmpt, 09, S, EX_II, "s-mode csrw mmpt traps") {
+    uint64_t val = 0x1;
+    asm volatile ("csrw 0x382, %0" :: "r"(val));
+}
+
+TEST(mmpt, 10, S, EX_II, "s-mode csrrs mmpt traps") {
+    /* csrrs with non-zero rs1 from S-mode should trap EX_II */
+    uint64_t val = 0x1;
+    asm volatile ("csrrs zero, 0x382, %0" :: "r"(val));
+}
+
+TEST(mmpt, 11, S, EX_II, "s-mode csrrc mmpt traps") {
+    /* csrrc with non-zero rs1 from S-mode should trap EX_II */
+    uint64_t val = 0x1;
+    asm volatile ("csrrc zero, 0x382, %0" :: "r"(val));
+}
+
+/* Per RISC-V spec, csrrs with rs1=x0 is a pure read — even for M-mode- */
+/* only CSRs, the is_write flag is false, so no trap. */
+TEST(mmpt, 12, M, NO_TRAP, "m-mode csrrs rs1=0 reads ok") {
     /* Set up mmpt with a known value first */
     uint64_t ppn_val = 0x12345;
     uint64_t setup_val = (1ULL << 60) | (1ULL << 52) | ppn_val;
@@ -172,14 +128,9 @@ static void mmpt_12_fn(void) {
     ASSERT(val == expected);
 }
 
-/* ------------------------------------------------------------------ */
-/*  mmpt.13 — Mode transition test (mode 1 -> mode 2)                  */
-/*                                                                     */
-/*  Writing a legal mode value should update mode correctly.           */
-/*  Verify that both mode and other fields (sdid, ppn) are preserved.  */
-/* ------------------------------------------------------------------ */
-
-static void mmpt_13_fn(void) {
+/* Writing a legal mode value should update mode correctly. Verify that */
+/* both mode and other fields (sdid, ppn) are preserved. */
+TEST(mmpt, 13, M, NO_TRAP, "mode transition 1->2") {
     /* Write mode=1 (Smmpt43), sdid=1, ppn=0x1000 */
     write_csr(CSR_MMPT, (1ULL << 60) | (1ULL << 52) | 0x1000);
     uint64_t val1 = read_csr(CSR_MMPT);
@@ -195,14 +146,9 @@ static void mmpt_13_fn(void) {
     ASSERT(mmpt_ppn(val2) == 0x2000);
 }
 
-/* ------------------------------------------------------------------ */
-/*  mmpt.14 — SDID WARL truncation                                     */
-/*                                                                     */
-/*  SDID is a 6-bit field. Writing a value with bits beyond bit 5      */
-/*  truncates to the low 6 bits. Test with 64 (0x40) and 127 (0x7F).  */
-/* ------------------------------------------------------------------ */
-
-static void mmpt_14_fn(void) {
+/* SDID is a 6-bit field. Writing a value with bits beyond bit 5 */
+/* truncates to the low 6 bits. Test with 64 (0x40) and 127 (0x7F). */
+TEST(mmpt, 14, M, NO_TRAP, "sdid warl truncation") {
     uint64_t ppn_val = 0x1000;
 
     /* SDID=64 (0x40) — bit 6 set, should truncate to 0 */
@@ -227,18 +173,16 @@ static void mmpt_14_fn(void) {
 /*  S-mode access (caches walk), modify a leaf entry, rewrite mmpt,    */
 /*  and verify the second access re-walks and sees the changed entry.  */
 /* ------------------------------------------------------------------ */
-
 static void mmpt_15_setup(void) {
     /* MPT: code=RWX, test=R, nox=R — first S-mode load succeeds */
     mpt_setup(XWR_RWX, XWR_R, XWR_R);
 }
 
-static void mmpt_15_fn(void) {
+TEST(mmpt, 15, M, EX_LAF, "mmpt write flushes mpt cache", .setup = mmpt_15_setup) {
     /* First access caches the MPT walk (read permitted → succeeds) */
     run_in_s_mode(s_mode_load_data);
 
     /* Remove read permission from the leaf entry covering TEST_DATA_ADDR */
-    extern volatile uint64_t mpt_leaf[];
     mpt_leaf[16] = MPTE_V | MPTE_L | (XWR_NONE << 8);
 
     /* Rewrite mmpt with the same value to flush MPT cache */
@@ -248,35 +192,3 @@ static void mmpt_15_fn(void) {
     /* Second access re-walks MPT → finds no read permission → EX_LAF */
     run_in_s_mode(s_mode_load_data);
 }
-
-/* ------------------------------------------------------------------ */
-/*  Teardown helpers                                                   */
-/* ------------------------------------------------------------------ */
-
-static void mmpt_teardown(void) {
-    write_csr(CSR_MMPT, 0);
-}
-
-/* ------------------------------------------------------------------ */
-/*  Test module definition                                              */
-/* ------------------------------------------------------------------ */
-
-BEGIN_TEST_MODULE(mmpt)
-
-ADD_TEST_CASE(mmpt_01_fn, "mmpt.01 mmpt initial value", TEST_MODE_M, 0)
-ADD_TEST_CASE_HOOKS(mmpt_02_fn, "mmpt.02 bare mode write clears sdid and ppn", TEST_MODE_M, 0, NULL, mmpt_teardown)
-ADD_TEST_CASE_HOOKS(mmpt_03_fn, "mmpt.03 smmpt43 mode write", TEST_MODE_M, 0, NULL, mmpt_teardown)
-ADD_TEST_CASE_HOOKS(mmpt_04_fn, "mmpt.04 smmpt52 mode write", TEST_MODE_M, 0, NULL, mmpt_teardown)
-ADD_TEST_CASE_HOOKS(mmpt_05_fn, "mmpt.05 smmpt64 ppn alignment", TEST_MODE_M, 0, NULL, mmpt_teardown)
-ADD_TEST_CASE_HOOKS(mmpt_06_fn, "mmpt.06 illegal mode warl", TEST_MODE_M, 0, NULL, mmpt_teardown)
-ADD_TEST_CASE_HOOKS(mmpt_07_fn, "mmpt.07 sdid boundary values", TEST_MODE_M, 0, NULL, mmpt_teardown)
-ADD_TEST_CASE(s_mode_read_mmpt, "mmpt.08 s-mode csrr mmpt traps", TEST_MODE_S, EX_II)
-ADD_TEST_CASE(s_mode_write_mmpt, "mmpt.09 s-mode csrw mmpt traps", TEST_MODE_S, EX_II)
-ADD_TEST_CASE(s_mode_csrrs_mmpt, "mmpt.10 s-mode csrrs mmpt traps", TEST_MODE_S, EX_II)
-ADD_TEST_CASE(s_mode_csrrc_mmpt, "mmpt.11 s-mode csrrc mmpt traps", TEST_MODE_S, EX_II)
-ADD_TEST_CASE_HOOKS(mmpt_12_fn, "mmpt.12 m-mode csrrs rs1=0 reads ok", TEST_MODE_M, 0, NULL, mmpt_teardown)
-ADD_TEST_CASE_HOOKS(mmpt_13_fn, "mmpt.13 mode transition 1->2", TEST_MODE_M, 0, NULL, mmpt_teardown)
-ADD_TEST_CASE_HOOKS(mmpt_14_fn, "mmpt.14 sdid warl truncation", TEST_MODE_M, 0, NULL, mmpt_teardown)
-ADD_TEST_CASE_HOOKS(mmpt_15_fn, "mmpt.15 mmpt write flushes mpt cache", TEST_MODE_M, EX_LAF, mmpt_15_setup, mpt_teardown)
-
-END_TEST_MODULE(mmpt, "CSR MMPT configuration & WARL checks")

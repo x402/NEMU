@@ -57,39 +57,27 @@ static void hgatp_mpt_teardown(void) {
     mpt_teardown();
 }
 
-/* ================================================================== */
-/*  VS-mode test functions                                            */
-/* ================================================================== */
+TEST_MODULE(hgatp_mpt, "HGATP G-stage translation x MPT permission check interaction",
+            .setup = hgatp_mpt_setup, .teardown = hgatp_mpt_teardown)
 
-static void vs_load_page_a_ok(void) {
+TEST(hgatp_mpt, 01, VS, NO_TRAP, "VS load GPA mapped to allowed SPA succeeds") {
     volatile uint64_t *ptr = (uint64_t *)GPA_PAGE_A;
     uint64_t val = *ptr;
     (void)val;
-    asm volatile ("ecall");
 }
 
-static void vs_store_page_a_ok(void) {
+TEST(hgatp_mpt, 02, VS, NO_TRAP, "VS store GPA mapped to allowed SPA succeeds") {
     volatile uint64_t *ptr = (uint64_t *)GPA_PAGE_A;
     *ptr = 0xCAFEBABEDEADBEEFULL;
-    asm volatile ("ecall");
 }
 
-static void vs_load_page_b_fault(void) {
+TEST(hgatp_mpt, 03, VS, EX_LAF, "VS load GPA mapped to forbidden SPA triggers LAF") {
     volatile uint64_t *ptr = (uint64_t *)GPA_PAGE_B;
     uint64_t val = *ptr;
     (void)val;
-    asm volatile ("ecall");
 }
 
-static void vs_store_page_b_fault(void) {
+TEST(hgatp_mpt, 04, VS, EX_SAF, "VS store GPA mapped to forbidden SPA triggers SAF") {
     volatile uint64_t *ptr = (uint64_t *)GPA_PAGE_B;
     *ptr = 0xDEADBEEFCAFEBABEULL;
-    asm volatile ("ecall");
 }
-
-BEGIN_TEST_MODULE(hgatp_mpt)
-    ADD_TEST_CASE_HOOKS(vs_load_page_a_ok,    "hgatp_mpt.01 VS load GPA mapped to allowed SPA succeeds",       TEST_MODE_VS, 0,      hgatp_mpt_setup, hgatp_mpt_teardown)
-    ADD_TEST_CASE_HOOKS(vs_store_page_a_ok,   "hgatp_mpt.02 VS store GPA mapped to allowed SPA succeeds",      TEST_MODE_VS, 0,      hgatp_mpt_setup, hgatp_mpt_teardown)
-    ADD_TEST_CASE_HOOKS(vs_load_page_b_fault, "hgatp_mpt.03 VS load GPA mapped to forbidden SPA triggers LAF", TEST_MODE_VS, EX_LAF, hgatp_mpt_setup, hgatp_mpt_teardown)
-    ADD_TEST_CASE_HOOKS(vs_store_page_b_fault,"hgatp_mpt.04 VS store GPA mapped to forbidden SPA triggers SAF",TEST_MODE_VS, EX_SAF, hgatp_mpt_setup, hgatp_mpt_teardown)
-END_TEST_MODULE(hgatp_mpt, "HGATP G-stage translation x MPT permission check interaction")

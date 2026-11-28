@@ -12,6 +12,7 @@
 #define CSR_MIP     0x344
 #define CSR_MIE     0x304
 #define CSR_MIDELEG 0x303
+#define CSR_MSTATUS 0x300
 #define CSR_MISELECT 0x350
 #define CSR_MIREG    0x351
 #define CSR_MTOPEI   0x35C
@@ -22,9 +23,25 @@
 #define CSR_HSTATUS 0x600
 #define CSR_VSATP   0x280
 #define CSR_VSSTATUS 0x200
+#define CSR_STVEC    0x105
+#define CSR_SCAUSE   0x142
+#define CSR_STIMECMP 0x14D
+#define CSR_SISELECT 0x150
+#define CSR_SIREG    0x151
+#define CSR_STOPEI   0x15C
+#define CSR_VSIE     0x204
+#define CSR_VSTVEC   0x205
+#define CSR_VSEPC    0x241
+#define CSR_VSCAUSE  0x242
+#define CSR_VSISELECT 0x250
+#define CSR_VSIREG   0x251
+#define CSR_VSTOPEI  0x25C
+#define CSR_HGEIE    0x607
+#define CSR_HGEIP    0xE12
 
 #define MSTATUS_SPP (1ULL << 8)
 #define MSTATUS_SPIE (1ULL << 5)
+#define MSTATUS_MPIE (1ULL << 7)
 #define MSTATUS_MIE  (1ULL << 3)
 #define MSTATUS_MPV  (1ULL << 39)
 
@@ -36,11 +53,20 @@
 #define MCAUSE_CODE_MASK 0x7FFFFFFFFFFFFFFFULL
 
 #define EX_II   2   // Illegal instruction
+#define EX_IAM   0   // Instruction address misaligned
 #define EX_IAF  1   // Instruction access fault
 #define EX_LAF  5   // Load access fault
 #define EX_SAF  7   // Store/AMO access fault
 #define EX_ECALL_S  9   // S-mode ecall
 #define EX_ECALL_VS 10  // VS-mode ecall
+#define EX_VI   22   // Virtual instruction
+
+// Interrupt bits of mip/mie
+#define IRQ_S_TIMER 5
+#define IRQ_S_EXT   9
+#define IRQ_VS_EXT  10
+#define MIP_SEIP    (1ULL << IRQ_S_EXT)
+#define MIP_SGEIP   (1ULL << 12)
 
 #define PGSIZE 4096
 #define PGSHIFT 12

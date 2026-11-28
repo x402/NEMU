@@ -71,5 +71,25 @@ if [ ! -f "$NEMU_BIN" ]; then
     exit 1
 fi
 
-echo "Running: $NEMU_BIN -b $TEST_BIN"
-"$NEMU_BIN" -b "$TEST_BIN"
+# The instruction cap bounds a case that never returns: the case after the
+# last reported one did not finish. NEMU exits with 0 when the cap is hit,
+# so the summary marker decides as well as the exit status.
+MAX_INSTS=${SMMTT_MAX_INSTS:-200000000}
+case "$MAX_INSTS" in
+    ''|*[!0-9]*|0) echo "Error: SMMTT_MAX_INSTS must be a positive integer, got '$MAX_INSTS'"; exit 1 ;;
+esac
+echo "Running: $NEMU_BIN -b $TEST_BIN -I $MAX_INSTS"
+# The output streams on and goes to a log copy as well, so an interrupted
+# run keeps what was printed so far. The branch log NEMU prints at exit is
+# not test output.
+LOG=$(mktemp)
+trap 'rm -f "$LOG"' EXIT
+set +e
+"$NEMU_BIN" -b "$TEST_BIN" -I "$MAX_INSTS" 2>&1 | tee "$LOG" | sed '/^======== branch log/,$d'
+NEMU_RC=${PIPESTATUS[0]}
+set -e
+# test_main() leaves its verdict in a0, which is NEMU's exit status.
+if [ "$NEMU_RC" -ne 0 ] || ! grep -q '^ALL TESTS PASSED' "$LOG"; then
+    echo "Error: smmtt suite FAILED (nemu exit code $NEMU_RC)"
+    exit 1
+fi

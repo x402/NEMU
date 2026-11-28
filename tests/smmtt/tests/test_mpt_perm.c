@@ -5,78 +5,53 @@
 #define NOX_ADDR       0x80200000ULL
 
 /* ================================================================== */
-/*  S-mode trap helpers                                                 */
+/*  S-mode access helpers: whether an access succeeds or faults depends  */
+/*  on the setup of the case that runs it                               */
 /* ================================================================== */
-
-static void s_mode_load_ok(void) {
+static void s_mode_load(void) {
     volatile uint64_t *ptr = (uint64_t *)TEST_DATA_ADDR;
     uint64_t val = *ptr;
     (void)val;
-    asm volatile ("ecall");
 }
 
-static void s_mode_store_ok(void) {
+static void s_mode_store(void) {
     volatile uint64_t *ptr = (uint64_t *)TEST_DATA_ADDR;
     *ptr = 0xDEADBEEF;
-    asm volatile ("ecall");
 }
 
-static void s_mode_load_fault(void) {
-    volatile uint64_t *ptr = (uint64_t *)TEST_DATA_ADDR;
-    uint64_t val = *ptr;
-    (void)val;
-    asm volatile ("ecall");
+/*
+ * Fetch tests run the two-instruction stub planted at the page whose fetch
+ * permission is under test: `li a0, 0x5A; ret`. The helper records the return
+ * value, so a passing case proves the instructions came from that page and
+ * not from the S-mode code itself.
+ */
+#define STUB_LI_A0  0x05A00513
+#define STUB_RET    0x00008067
+#define STUB_RETVAL 0x5A
+
+static volatile uint64_t fetch_result;
+
+static void plant_stub(uint64_t addr) {
+    *(volatile uint32_t *)addr = STUB_LI_A0;
+    *(volatile uint32_t *)(addr + 4) = STUB_RET;
 }
 
-static void s_mode_store_fault(void) {
-    volatile uint64_t *ptr = (uint64_t *)TEST_DATA_ADDR;
-    *ptr = 0xDEADBEEF;
-    asm volatile ("ecall");
+static void s_mode_fetch_test_page(void) {
+    uint64_t (*fn)(void) = (uint64_t (*)(void))TEST_DATA_ADDR;
+    fetch_result = fn();
 }
 
-static void s_mode_fetch_ok(void) {
-    asm volatile ("ecall");
-}
-
-static void s_mode_fetch_fault(void) {
-    void (*fn)(void) = (void (*)(void))NOX_ADDR;
-    fn();
-    asm volatile ("ecall");
-}
-
-static void s_mode_amo_ok(void) {
-    volatile uint64_t *ptr = (uint64_t *)TEST_DATA_ADDR;
-    uint64_t old;
-    asm volatile ("amoadd.d %0, %1, (%2)" : "=r"(old) : "r"(1ULL), "r"(ptr) : "memory");
-    (void)old;
-    asm volatile ("ecall");
-}
-
-static void s_mode_amo_fault(void) {
-    volatile uint64_t *ptr = (uint64_t *)TEST_DATA_ADDR;
-    uint64_t old;
-    asm volatile ("amoadd.d %0, %1, (%2)" : "=r"(old) : "r"(1ULL), "r"(ptr) : "memory");
-    (void)old;
-    asm volatile ("ecall");
-}
-
-/* Execute from the test data region (used for execute-only test) */
-static void s_mode_execute_data(void) {
-    void (*fn)(void) = (void (*)(void))TEST_DATA_ADDR;
-    fn();
-    asm volatile ("ecall");
-}
-
-/* ================================================================== */
-/*  Setup / teardown helpers                                            */
-/* ================================================================== */
+TEST_MODULE(mpt_perm, "Table permissions & walks", .teardown = mpt_teardown)
 
 /* Test 01: Bare mode (MMPT=0) — no permission checks */
 static void mpt_perm_01_setup(void) { write_csr(CSR_MMPT, 0); }
 
+TEST(mpt_perm, 01, S, NO_TRAP, "bare mode allows access", .setup = mpt_perm_01_setup) { s_mode_load(); }
+
 /* Test 02: M-mode bypass — all permissions XWR_NONE, verify M-mode ignores MPT */
 static void mpt_perm_02_setup(void) { mpt_setup(XWR_NONE, XWR_NONE, XWR_NONE); }
-static void mpt_perm_02_fn(void) {
+
+TEST(mpt_perm, 02, M, NO_TRAP, "m-mode bypasses mpt", .setup = mpt_perm_02_setup) {
     /* M-mode should bypass MPT entirely, even with XWR_NONE on all pages */
     volatile uint64_t *ptr = (uint64_t *)TEST_DATA_ADDR;
     uint64_t val = *ptr;       /* load should work despite XWR_NONE */
@@ -87,48 +62,91 @@ static void mpt_perm_02_fn(void) {
 
 /* Tests 03–06: Basic permission checks */
 static void mpt_perm_03_setup(void) { mpt_setup(XWR_RWX, XWR_R,   XWR_R); }
+
+TEST(mpt_perm, 03, S, NO_TRAP, "read permission allows load", .setup = mpt_perm_03_setup) { s_mode_load(); }
+
 static void mpt_perm_04_setup(void) { mpt_setup(XWR_RWX, XWR_RW,  XWR_R); }
-static void mpt_perm_05_setup(void) { mpt_setup(XWR_RWX, XWR_RX,  XWR_R); }
+
+TEST(mpt_perm, 04, S, NO_TRAP, "rw permission allows store", .setup = mpt_perm_04_setup) { s_mode_store(); }
+
+static void mpt_perm_05_setup(void) {
+    mpt_setup(XWR_RWX, XWR_RX, XWR_R);
+    plant_stub(TEST_DATA_ADDR);
+}
+
+TEST(mpt_perm, 05, S, NO_TRAP, "rx permission allows fetch", .setup = mpt_perm_05_setup) {
+    fetch_result = 0;
+    s_mode_fetch_test_page();
+    ASSERT_EQ(fetch_result, STUB_RETVAL);
+}
+
 static void mpt_perm_06_setup(void) { mpt_setup(XWR_RWX, XWR_RWX, XWR_R); }
 
 /*
  * Test 06: Orchestrate multiple S-mode accesses from a single M-mode test.
  *
- * This test runs in TEST_MODE_M but uses run_in_s_mode() to execute
- * individual S-mode operations. Each helper function (s_mode_load_ok,
- * s_mode_store_ok, s_mode_fetch_ok) ends with an ecall that traps back
- * to M-mode. The trap handler recognises ecall from S-mode (cause 9)
- * as a normal return, sets got_trap=0, and resumes in M-mode. This
- * pattern allows a single test case to orchestrate several S-mode
- * accesses without needing separate per-access test cases.
+ * The case runs in M-mode and uses run_in_s_mode() for the individual
+ * S-mode operations, so several accesses share one setup.
  */
-static void mpt_perm_06_fn(void) {
-    run_in_s_mode(s_mode_load_ok);
-    run_in_s_mode(s_mode_store_ok);
-    run_in_s_mode(s_mode_fetch_ok);
+TEST(mpt_perm, 06, M, NO_TRAP, "rwx permission allows all", .setup = mpt_perm_06_setup) {
+    run_in_s_mode(s_mode_load);
+    run_in_s_mode(s_mode_store);
+    plant_stub(TEST_DATA_ADDR); /* replaces the pattern the store left */
+    fetch_result = 0;
+    run_in_s_mode(s_mode_fetch_test_page);
+    ASSERT_EQ(fetch_result, STUB_RETVAL);
 }
 
 /* Test 07: XWR_NONE on test data — all access types denied */
 static void mpt_perm_07_setup(void) { mpt_setup(XWR_RWX, XWR_NONE, XWR_R); }
 
+TEST(mpt_perm, 07, S, EX_LAF, "no access triggers laf", .setup = mpt_perm_07_setup) { s_mode_load(); }
+
+TEST(mpt_perm, 08, S, EX_SAF, "read-only denies store", .setup = mpt_perm_03_setup) { s_mode_store(); }
+
 /* Test 09: Read-only page — execute a fetch to the no-execute region */
 static void mpt_perm_09_setup(void) {
     mpt_setup(XWR_RWX, XWR_R, XWR_R);
-    *(volatile uint32_t *)NOX_ADDR = 0x00000073; // ecall
+    plant_stub(NOX_ADDR);
+}
+
+TEST(mpt_perm, 09, S, EX_IAF, "read-only denies fetch", .setup = mpt_perm_09_setup) {
+    void (*fn)(void) = (void (*)(void))NOX_ADDR;
+    fn();
 }
 
 /* Test 10: Invalid leaf entry (V=0) should cause access fault */
 static void mpt_perm_10_setup(void) {
     mpt_setup(XWR_RWX, XWR_R, XWR_R);
-    extern volatile uint64_t mpt_leaf[];
     mpt_leaf[16] = 0;
 }
 
+TEST(mpt_perm, 10, S, EX_LAF, "invalid mpte triggers fault", .setup = mpt_perm_10_setup) { s_mode_load(); }
+
+TEST(mpt_perm, 11, S, NO_TRAP, "multi-level walk succeeds", .setup = mpt_perm_04_setup) { s_mode_store(); }
+
 /* Test 12: NAPOT superpage at leaf[16] covering test data */
 static void mpt_perm_12_setup(void) {
-    extern volatile uint64_t mpt_leaf[];
     mpt_setup(XWR_RWX, XWR_NONE, XWR_R);
     mpt_leaf[16] = MPTE_V | MPTE_L | MPTE_N | (NAPOT_G_4 << NAPOT_G_SHIFT) | (XWR_RW << 8);
+}
+
+TEST(mpt_perm, 12, S, NO_TRAP, "napot superpage works", .setup = mpt_perm_12_setup) { s_mode_store(); }
+
+TEST(mpt_perm, 13, S, EX_SAF, "no access store still faults", .setup = mpt_perm_07_setup) { s_mode_store(); }
+
+TEST(mpt_perm, 14, S, NO_TRAP, "amo operation checks write", .setup = mpt_perm_04_setup) {
+    volatile uint64_t *ptr = (uint64_t *)TEST_DATA_ADDR;
+    uint64_t old;
+    asm volatile ("amoadd.d %0, %1, (%2)" : "=r"(old) : "r"(1ULL), "r"(ptr) : "memory");
+    (void)old;
+}
+
+TEST(mpt_perm, 15, S, EX_SAF, "amo denied without write", .setup = mpt_perm_03_setup) {
+    volatile uint64_t *ptr = (uint64_t *)TEST_DATA_ADDR;
+    uint64_t old;
+    asm volatile ("amoadd.d %0, %1, (%2)" : "=r"(old) : "r"(1ULL), "r"(ptr) : "memory");
+    (void)old;
 }
 
 /*
@@ -141,6 +159,12 @@ static void mpt_perm_12_setup(void) {
  */
 static void mpt_perm_16_17_setup(void) { mpt_setup(XWR_RWX, XWR_W, XWR_R); }
 
+TEST(mpt_perm, 16, S, EX_LAF, "reserved XWR_W denies load", .setup = mpt_perm_16_17_setup) { s_mode_load(); }
+
+TEST(mpt_perm, 17, S, EX_SAF, "reserved XWR_W denies store", .setup = mpt_perm_16_17_setup) {
+    s_mode_store();
+}
+
 /*
  * Tests 18–20: XWR_X (Execute-only = 4).
  *
@@ -149,11 +173,20 @@ static void mpt_perm_16_17_setup(void) { mpt_setup(XWR_RWX, XWR_W, XWR_R); }
  */
 static void mpt_perm_18_19_setup(void) { mpt_setup(XWR_RWX, XWR_X, XWR_R); }
 
+TEST(mpt_perm, 18, S, EX_LAF, "execute-only denies load", .setup = mpt_perm_18_19_setup) { s_mode_load(); }
+
+TEST(mpt_perm, 19, S, EX_SAF, "execute-only denies store", .setup = mpt_perm_18_19_setup) { s_mode_store(); }
+
 /* Test 20: Execute-only code region — verify fetch succeeds */
 static void mpt_perm_20_setup(void) {
     mpt_setup(XWR_RWX, XWR_X, XWR_R);
-    /* Plant an ecall at the test data address for S-mode execution */
-    *(volatile uint32_t *)TEST_DATA_ADDR = 0x00000073; // ecall
+    plant_stub(TEST_DATA_ADDR);
+}
+
+TEST(mpt_perm, 20, S, NO_TRAP, "execute-only allows fetch", .setup = mpt_perm_20_setup) {
+    fetch_result = 0;
+    s_mode_fetch_test_page();
+    ASSERT_EQ(fetch_result, STUB_RETVAL);
 }
 
 /*
@@ -166,85 +199,6 @@ static void mpt_perm_20_setup(void) {
  */
 static void mpt_perm_21_22_setup(void) { mpt_setup(XWR_RWX, XWR_WX, XWR_R); }
 
+TEST(mpt_perm, 21, S, EX_LAF, "reserved WX denies load", .setup = mpt_perm_21_22_setup) { s_mode_load(); }
 
-/* ================================================================== */
-/*  Test module definition                                              */
-/* ================================================================== */
-
-BEGIN_TEST_MODULE(mpt_perm)
-
-/* ----- Bare mode / M-mode bypass ----- */
-ADD_TEST_CASE_HOOKS(s_mode_load_ok, "mpt_perm.01 bare mode allows access",
-    TEST_MODE_S, 0, mpt_perm_01_setup, NULL)
-ADD_TEST_CASE_HOOKS(mpt_perm_02_fn, "mpt_perm.02 m-mode bypasses mpt",
-    TEST_MODE_M, 0, mpt_perm_02_setup, mpt_teardown)
-
-/* ----- Standard permission checks ----- */
-ADD_TEST_CASE_HOOKS(s_mode_load_ok, "mpt_perm.03 read permission allows load",
-    TEST_MODE_S, 0, mpt_perm_03_setup, mpt_teardown)
-ADD_TEST_CASE_HOOKS(s_mode_store_ok, "mpt_perm.04 rw permission allows store",
-    TEST_MODE_S, 0, mpt_perm_04_setup, mpt_teardown)
-ADD_TEST_CASE_HOOKS(s_mode_fetch_ok, "mpt_perm.05 rx permission allows fetch",
-    TEST_MODE_S, 0, mpt_perm_05_setup, mpt_teardown)
-ADD_TEST_CASE_HOOKS(mpt_perm_06_fn, "mpt_perm.06 rwx permission allows all",
-    TEST_MODE_M, 0, mpt_perm_06_setup, mpt_teardown)
-
-/* ----- Fault cases ----- */
-ADD_TEST_CASE_HOOKS(s_mode_load_fault, "mpt_perm.07 no access triggers laf",
-    TEST_MODE_S, EX_LAF, mpt_perm_07_setup, mpt_teardown)
-ADD_TEST_CASE_HOOKS(s_mode_store_fault, "mpt_perm.08 read-only denies store",
-    TEST_MODE_S, EX_SAF, mpt_perm_03_setup, mpt_teardown)
-ADD_TEST_CASE_HOOKS(s_mode_fetch_fault, "mpt_perm.09 read-only denies fetch",
-    TEST_MODE_S, EX_IAF, mpt_perm_09_setup, mpt_teardown)
-
-/* ----- Edge cases ----- */
-ADD_TEST_CASE_HOOKS(s_mode_load_fault, "mpt_perm.10 invalid mpte triggers fault",
-    TEST_MODE_S, EX_LAF, mpt_perm_10_setup, mpt_teardown)
-ADD_TEST_CASE_HOOKS(s_mode_store_ok, "mpt_perm.11 multi-level walk succeeds",
-    TEST_MODE_S, 0, mpt_perm_04_setup, mpt_teardown)
-ADD_TEST_CASE_HOOKS(s_mode_store_ok, "mpt_perm.12 napot superpage works",
-    TEST_MODE_S, 0, mpt_perm_12_setup, mpt_teardown)
-/* Replaces former "pmp priority over mpt" — no PMP configured in this test;
- * with XWR_NONE on the data region, even a store (not tested in test 07)
- * is denied.
- */
-ADD_TEST_CASE_HOOKS(s_mode_store_fault, "mpt_perm.13 no access store still faults",
-    TEST_MODE_S, EX_SAF, mpt_perm_07_setup, mpt_teardown)
-
-/* ----- AMO tests ----- */
-ADD_TEST_CASE_HOOKS(s_mode_amo_ok, "mpt_perm.14 amo operation checks write",
-    TEST_MODE_S, 0, mpt_perm_04_setup, mpt_teardown)
-ADD_TEST_CASE_HOOKS(s_mode_amo_fault, "mpt_perm.15 amo denied without write",
-    TEST_MODE_S, EX_SAF, mpt_perm_03_setup, mpt_teardown)
-
-/* ----- Reserved encoding: XWR_W = 2 (W-only, spec says Reserved) ----- */
-/*
- * XWR=2 (W-only) is Reserved per Smmtt v0.49 Table 4.1. Reserved
- * encodings grant no permissions and must raise an access fault:
- * loads fault (R=0) and stores fault (reserved encoding).
- */
-ADD_TEST_CASE_HOOKS(s_mode_load_fault, "mpt_perm.16 reserved XWR_W denies load",
-    TEST_MODE_S, EX_LAF, mpt_perm_16_17_setup, mpt_teardown)
-ADD_TEST_CASE_HOOKS(s_mode_store_fault, "mpt_perm.17 reserved XWR_W denies store",
-    TEST_MODE_S, EX_SAF, mpt_perm_16_17_setup, mpt_teardown)
-
-/* ----- Execute-only: XWR_X = 4 ----- */
-ADD_TEST_CASE_HOOKS(s_mode_load_fault, "mpt_perm.18 execute-only denies load",
-    TEST_MODE_S, EX_LAF, mpt_perm_18_19_setup, mpt_teardown)
-ADD_TEST_CASE_HOOKS(s_mode_store_fault, "mpt_perm.19 execute-only denies store",
-    TEST_MODE_S, EX_SAF, mpt_perm_18_19_setup, mpt_teardown)
-ADD_TEST_CASE_HOOKS(s_mode_execute_data, "mpt_perm.20 execute-only allows fetch",
-    TEST_MODE_S, 0, mpt_perm_20_setup, mpt_teardown)
-
-/* ----- Reserved encoding: XWR_WX = 6 (WX without R, spec says Reserved) ----- */
-/*
- * XWR=6 (WX without R) is Reserved per Smmtt v0.49 Table 4.1. Reserved
- * encodings grant no permissions and must raise an access fault:
- * loads fault (R=0) and stores fault (reserved encoding).
- */
-ADD_TEST_CASE_HOOKS(s_mode_load_fault, "mpt_perm.21 reserved WX denies load",
-    TEST_MODE_S, EX_LAF, mpt_perm_21_22_setup, mpt_teardown)
-ADD_TEST_CASE_HOOKS(s_mode_store_fault, "mpt_perm.22 reserved WX denies store",
-    TEST_MODE_S, EX_SAF, mpt_perm_21_22_setup, mpt_teardown)
-
-END_TEST_MODULE(mpt_perm, "Table permissions & walks")
+TEST(mpt_perm, 22, S, EX_SAF, "reserved WX denies store", .setup = mpt_perm_21_22_setup) { s_mode_store(); }

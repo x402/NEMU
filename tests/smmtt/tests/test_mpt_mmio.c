@@ -1,11 +1,11 @@
 // Description: MPT permissions over IMSIC interrupt-file MMIO pages
 #include "test_main.h"
+#include "imsic.h"
 
-// NEMU platform IMSIC layout (phase-6 spike): base 0x30000000, one
-// machine-level file per hart, hart0 at +0 and hart1 at +0x1000. Loads
-// from an IMSIC file page are side-effect free; stores would inject MSIs,
-// so this module only loads.
-#define IMSIC_HART1_FILE 0x30001000ULL
+// The machine-level interrupt file of hart 1. Loads from an IMSIC file
+// page are side-effect free; stores would inject MSIs, so this module
+// only loads.
+#define IMSIC_HART1_FILE (IMSIC_MMIO_BASE + 0x1000)
 
 // Smmpt43 slice of the interrupt-file page under the test tree: l2 index
 // (pa >> 25) & 0x1FF, leaf entry (pa >> 16) & 0x1FF, page (pa >> 12) & 0xF.
@@ -17,14 +17,6 @@ static void s_mode_load_mmio(void) {
     volatile uint64_t *ptr = (uint64_t *)mmio_ptr;
     uint64_t val = *ptr;
     (void)val;
-    asm volatile ("ecall");
-}
-
-// The default mpt_setup grants RWX over the whole walkable space, so a
-// load from the IMSIC MMIO page succeeds: the MPT walk applies to MMIO
-// physical addresses just like to RAM.
-static void mmio_01_setup(void) {
-    mpt_setup(XWR_RWX, XWR_R, XWR_R);
 }
 
 // The default mpt_setup aliases every l2 slice onto mpt_leaf, so page 1 of
@@ -45,22 +37,23 @@ static uint64_t imsic_leaf_entry(int entry) {
     return val;
 }
 
+TEST_MODULE(mpt_mmio, "MPT permission enforcement over IMSIC MMIO pages", .teardown = mpt_teardown)
+
+// The default mpt_setup grants RWX over the whole walkable space, so a
+// load from the IMSIC MMIO page succeeds: the MPT walk applies to MMIO
+// physical addresses just like to RAM.
+static void mmio_01_setup(void) {
+    mpt_setup(XWR_RWX, XWR_R, XWR_R);
+}
+
+TEST(mpt_mmio, 01, S, NO_TRAP, "rwx mmio load succeeds", .setup = mmio_01_setup) { s_mode_load_mmio(); }
+
 static void mmio_02_setup(void) {
     mpt_setup(XWR_RWX, XWR_R, XWR_R);
-    extern volatile uint64_t mpt_l2[];
     for (int entry = 0; entry < 512; entry++) {
         imsic_leaf[entry] = imsic_leaf_entry(entry);
     }
     mpt_l2[IMSIC_L2_IDX] = MPTE_V | (((uint64_t)imsic_leaf >> 12) << 10);
 }
 
-static void mmio_teardown(void) {
-    mpt_teardown();
-}
-
-BEGIN_TEST_MODULE(mpt_mmio)
-
-ADD_TEST_CASE_HOOKS(s_mode_load_mmio, "mpt_mmio.01 rwx mmio load succeeds", TEST_MODE_S, 0, mmio_01_setup, mmio_teardown)
-ADD_TEST_CASE_HOOKS(s_mode_load_mmio, "mpt_mmio.02 xwr-none mmio load faults", TEST_MODE_S, EX_LAF, mmio_02_setup, mmio_teardown)
-
-END_TEST_MODULE(mpt_mmio, "MPT permission enforcement over IMSIC MMIO pages")
+TEST(mpt_mmio, 02, S, EX_LAF, "xwr-none mmio load faults", .setup = mmio_02_setup) { s_mode_load_mmio(); }

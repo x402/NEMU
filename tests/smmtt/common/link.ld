@@ -22,11 +22,16 @@ SECTIONS
     }
 
     .data : {
+        *(.sdata)
         *(.data)
     }
 
+    /* Small objects go to .sbss/.scommon: they need the zeroing as much,
+     * left outside they are placed after .bss.stack and never cleared. */
     .bss : {
         _bss_start = .;
+        *(.sbss)
+        *(.scommon)
         *(.bss)
         *(COMMON)
         _bss_end = .;

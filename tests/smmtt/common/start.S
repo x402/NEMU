@@ -27,19 +27,27 @@ clear_bss_done:
      * bare-metal test binary that drops into S/VS-mode must program PMP
      * itself or every S/VS access faults with an access exception.
      * L=0 keeps the entry non-locked so M-mode keeps full access.
+     * The CSRs are writable in every NEMU configuration, but the check only
+     * runs in a build with CONFIG_RV_PMP_CHECK, which Kconfig allows only
+     * with CONFIG_PERF_OPT off.
      */
     li t0, 0x0f          # pmpcfg0: R|W|X, A=TOR
     csrw pmpcfg0, t0
     li t0, 0x22000000    # pmpaddr0: TOR top = 0x88000000
     csrw pmpaddr0, t0
 
+    /* a0 = verdict of test_main(): NEMU takes it as the exit status */
     call test_main
-    li a0, 0
     .word 0x0000006b
 
+/*
+ * The frame saves every caller-saved integer register and no floating-point
+ * state: nothing in the image may execute an FP instruction. The Makefile
+ * rejects an image that contains one.
+ */
 .align 4
 trap_entry:
-    addi sp, sp, -256
+    addi sp, sp, -288
     sd ra, 0(sp)
     sd t0, 8(sp)
     sd t1, 16(sp)
@@ -64,6 +72,11 @@ trap_entry:
     sd s9, 168(sp)
     sd s10, 176(sp)
     sd s11, 184(sp)
+    /* trap_handler is C code: it may clobber every caller-saved register */
+    sd t3, 192(sp)
+    sd t4, 200(sp)
+    sd t5, 208(sp)
+    sd t6, 216(sp)
 
     call trap_handler
 
@@ -91,7 +104,11 @@ trap_entry:
     ld s9, 168(sp)
     ld s10, 176(sp)
     ld s11, 184(sp)
-    addi sp, sp, 256
+    ld t3, 192(sp)
+    ld t4, 200(sp)
+    ld t5, 208(sp)
+    ld t6, 216(sp)
+    addi sp, sp, 288
     mret
 
 .section ".bss.stack", "aw", @nobits
